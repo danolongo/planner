@@ -1,0 +1,13 @@
+[project]
+name = "planner"
+version = "0.1.0"
+description = "Plans backends by proving designs in Lean and pricing them on real hardware"
+requires-python = ">=3.12"
+dependencies = ["psutil", "py-cpuinfo", "pydantic"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

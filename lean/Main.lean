@@ -12,5 +12,5 @@ def main : IO Unit :=
     ("design", toJson d),
     ("proved", decide (d ∈ verified)),
     ("counterexample", toJson <| (system d).refute [0, 1] (decide <| Safe ·) 6),
-    ("freshCost", toJson (freshCost d)),
-    ("duplicateCost", toJson (duplicateCost d))]
+    ("costs", Json.mkObj [
+      ("fresh", toJson (freshCost d)), ("duplicate", toJson (duplicateCost d))])]

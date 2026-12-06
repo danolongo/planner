@@ -23,3 +23,11 @@ Forward these rules verbatim to every subagent that writes code.
 - Specs, invariants, cost model, trace oracle: Lean 4.
 - Python orchestrates native measurement tools; it never sits in the
   measurement path itself.
+
+## Commands
+
+- `lake -d lean build` checks every proof; `lake -d lean exe order-service` prints the design verdicts.
+- `uv run pytest` runs the Python tests.
+- Cloud sessions cannot reach `release.lean-lang.org`, so `elan` cannot install
+  Lean there. Unpack the release archive from the `leanprover/lean4` GitHub
+  releases instead and put its `bin` on the `PATH`.

@@ -1,0 +1,10 @@
+# Agreed with the user during the grill phase.
+
+[metric]
+objective = "latency"
+percentile = "p99"
+
+# Share of requests that are the first for their idempotency key, and retries.
+[workload]
+fresh = 0.9
+duplicate = 0.1
