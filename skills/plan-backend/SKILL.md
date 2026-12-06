@@ -12,8 +12,8 @@ Everything you produce goes under `plan/` in the user's project, and the
 backend itself under `backend/`.
 
 `PLANNER` below stands for `uv run --project "${CLAUDE_PLUGIN_ROOT}" python -m`.
-The worked example to imitate throughout is `${CLAUDE_PLUGIN_ROOT}/examples/order-service`
-with its model in `${CLAUDE_PLUGIN_ROOT}/lean`.
+The worked example to imitate throughout is [example.md](example.md): a
+complete plan, file by file.
 
 ## 1. Grill
 
@@ -85,8 +85,8 @@ Name the executable `model`. It must behave as the example's `Main.lean` does:
 
 A model assumes nothing about the machine or the data. Whatever a design
 depends on, such as the number of cores or of hot keys, it reads with `need`
-from the machine's facts or the requirements, as
-`${CLAUDE_PLUGIN_ROOT}/examples/inventory/plan/model/Main.lean` does. What a
+from the machine's facts or the requirements, as the second model in
+[example.md](example.md) does. What a
 design chooses for itself, such as a pool's size, stays in the model, written
 in terms of those facts. If a fact it needs was never asked for, ask the user
 and add it to `plan/machines.toml`; do not guess it.

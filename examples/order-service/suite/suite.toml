@@ -1,9 +1,0 @@
-# How the runner builds and starts a submitted backend. The backend must listen
-# on $PORT, use the Postgres database at $DATABASE_URL, and keep its orders in a
-# table `orders` with a column `idempotency_key`.
-build = ["go", "build", "-o", "server", "."]
-start = ["./server"]
-health = "/health"
-
-# Checks observations against the invariant proven in the Lean model.
-oracle = ["lake", "-d", "../../../lean", "exe", "order-service", "check"]

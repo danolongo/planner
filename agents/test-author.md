@@ -9,7 +9,7 @@ yet and you must not write one: your tests can only know the agreed operations,
 the invariants, and the requirements. The suite will be sealed after you
 finish, so it has to be right the first time.
 
-Imitate `${CLAUDE_PLUGIN_ROOT}/examples/order-service/suite`. A suite is a
+Imitate the suite in `${CLAUDE_PLUGIN_ROOT}/skills/plan-backend/example.md`. A suite is a
 directory holding:
 
 - `requirements.toml`, already written; do not change it.

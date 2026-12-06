@@ -1,12 +1,5 @@
 name = "planner"
-defaultTargets = ["Planner", "order-service"]
+defaultTargets = ["Planner"]
 
 [[lean_lib]]
 name = "Planner"
-
-[[lean_lib]]
-name = "OrderService"
-
-[[lean_exe]]
-name = "order-service"
-root = "Main"
