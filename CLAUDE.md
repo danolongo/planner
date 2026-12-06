@@ -16,6 +16,8 @@ Forward these rules verbatim to every subagent that writes code.
 - **Use existing, well-maintained tools and libraries** before writing our own.
 - **Simple, straightforward, fast, reliable** — in that order of how to resolve
   a doubt.
+- **Commit progressively.** One small commit per working step, pushed as you go,
+  not one large commit at the end.
 
 ## Stack
 
