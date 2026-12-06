@@ -20,7 +20,7 @@ import psycopg
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from planner.rank import Requirements
+from planner.requirements import Requirements
 
 
 class Backend:

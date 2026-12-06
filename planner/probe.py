@@ -1,29 +1,24 @@
-"""Measure what one unit of each model cost takes on this machine.
+"""Price a model's units on this machine.
 
-Run it on the application host against the stores as deployed, so that every
-figure includes the network between them. The timing is done by pgbench and
-redis-benchmark with a single client, matching the uncontended costs the Lean
-model reports. pgbench creates its own `pgbench_*` tables: use a scratch database.
+Every unit comes with a recipe: a shell command that measures one operation on
+the hardware the backend will run on. The probe runs the recipes it is given
+and knows nothing about what they measure. A recipe prints either latency
+samples separated by whitespace, or a JSON object with `mean`, `p50` and `p99`,
+in the time unit it declares. The timing itself is done by the recipe's tools.
 """
 
 import argparse
-import csv
 import json
 import statistics
 import subprocess
 import sys
-import tempfile
+import tomllib
 from pathlib import Path
 
 import cpuinfo
 import psutil
 
-READ = """\\set aid random(1, 100000 * :scale)
-SELECT abalance FROM pgbench_accounts WHERE aid = :aid;
-"""
-WRITE = """\\set aid random(1, 100000 * :scale)
-UPDATE pgbench_accounts SET abalance = abalance + 1 WHERE aid = :aid;
-"""
+NANOSECONDS = {"s": 1e9, "ms": 1e6, "us": 1e3, "ns": 1}
 
 
 def _read(path: str) -> str | None:
@@ -49,58 +44,42 @@ def fingerprint() -> dict:
     }
 
 
-def _pgbench(postgres: str, script: str, seconds: int) -> dict:
-    """Latency in seconds of a one-statement transaction."""
-    with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(
-            ["pgbench", "--no-vacuum", "--file=/dev/stdin", f"--time={seconds}",
-             "--log", f"--log-prefix={tmp}/tx", postgres],
-            input=script, text=True, check=True, capture_output=True,
-        )
-        latencies = [
-            int(line.split()[2]) / 1e6
-            for log in Path(tmp).iterdir()
-            for line in log.read_text().splitlines()
-        ]
-    centiles = statistics.quantiles(latencies, n=100)
-    return {"mean": statistics.fmean(latencies), "p50": centiles[49], "p99": centiles[98]}
+def _shell(command: str, cwd: Path) -> str:
+    return subprocess.run(["bash", "-euo", "pipefail", "-c", command], cwd=cwd, check=True,
+                          stdout=subprocess.PIPE, text=True).stdout
 
 
-def _redis(redis: str, requests: int) -> dict:
-    """Latency in seconds of a cache `GET`."""
-    out = subprocess.run(
-        ["redis-benchmark", "-u", redis, "-t", "get", "-c", "1", "-n", str(requests), "--csv"],
-        text=True, check=True, capture_output=True,
-    ).stdout
-    row = next(csv.DictReader(out.splitlines()))
-    return {name: float(row[f"{column}_latency_ms"]) / 1e3
-            for name, column in [("mean", "avg"), ("p50", "p50"), ("p99", "p99")]}
+def summarise(output: str, unit: str) -> dict[str, int]:
+    """A recipe's output as nanoseconds: its mean, median and 99th percentile."""
+    try:
+        summary = json.loads(output)
+    except ValueError:
+        samples = [float(sample) for sample in output.split()]
+        centiles = statistics.quantiles(samples, n=100)
+        summary = {"mean": statistics.fmean(samples), "p50": centiles[49], "p99": centiles[98]}
+    return {name: round(summary[name] * NANOSECONDS[unit]) for name in ("mean", "p50", "p99")}
 
 
-def calibrate(postgres: str, redis: str, scale: int, seconds: int) -> dict:
-    subprocess.run(["pgbench", "--initialize", "--quiet", f"--scale={scale}", postgres],
-                   check=True, capture_output=True)
+def price(recipes: Path) -> dict:
+    """Run every recipe in the file, after its optional top-level `setup` command."""
+    units = tomllib.loads(recipes.read_text())
+    if setup := units.pop("setup", None):
+        _shell(setup, recipes.parent)
     psutil.cpu_times_percent()  # start the window that the steal figure covers
-    constants = {
-        "dbReads": _pgbench(postgres, READ, seconds),
-        "dbWrites": _pgbench(postgres, WRITE, seconds),
-        "cacheOps": _redis(redis, requests=100_000),
-    }
+    prices = {name: summarise(_shell(unit["run"], recipes.parent), unit["unit"])
+              for name, unit in units.items()}
     return {
         "fingerprint": fingerprint(),
         # CPU time the hypervisor gave to other tenants while we measured.
         "steal_percent": getattr(psutil.cpu_times_percent(), "steal", 0.0),
-        "constants": constants,
+        "prices": prices,
     }
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("postgres", help="URI of a scratch Postgres database")
-    parser.add_argument("redis", help="URI of the Redis cache")
-    parser.add_argument("--scale", type=int, default=10, help="table size, in units of 100k rows")
-    parser.add_argument("--seconds", type=int, default=10, help="duration of each database run")
-    json.dump(calibrate(**vars(parser.parse_args())), sys.stdout, indent=2)
+    parser.add_argument("recipes", type=Path, help="TOML file with one recipe per unit")
+    json.dump(price(parser.parse_args().recipes), sys.stdout, indent=2)
 
 
 if __name__ == "__main__":
