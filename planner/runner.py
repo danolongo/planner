@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 from xml.etree import ElementTree
 
-from planner.probe import fingerprint
+from planner.machine import fingerprint
 
 
 def seal(*paths: Path) -> str:
