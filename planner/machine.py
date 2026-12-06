@@ -7,6 +7,7 @@ the start of a plan, this prints the table for the machine it runs on.
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import cpuinfo
@@ -30,7 +31,7 @@ def fingerprint() -> dict:
     """This hardware as a program sees it, after the limits virtualisation puts on it."""
     cpu = cpuinfo.get_cpu_info()
     facts = {
-        "cores": min(psutil.cpu_count(), _limit("/sys/fs/cgroup/cpu.max") or float("inf")),
+        "cores": min(os.process_cpu_count(), _limit("/sys/fs/cgroup/cpu.max") or float("inf")),
         "memory_bytes": int(min(psutil.virtual_memory().total,
                                 _limit("/sys/fs/cgroup/memory.max") or float("inf"))),
         "cpu": cpu.get("brand_raw"),
