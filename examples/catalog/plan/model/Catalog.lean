@@ -77,7 +77,7 @@ def system (d : Design) : System State Action where
     | s, .crash => some (if d = .leaseFlush then { db := s.db } else { s with pc := fun _ => .start, seen := 0 })
 
 /-- No request is in flight. -/
-def Quiet (s : State) : Prop := ∀ i, i < s.seen → s.pc i = .start ∨ s.pc i = .done
+abbrev Quiet (s : State) : Prop := ∀ i, i < s.seen → s.pc i = .start ∨ s.pc i = .done
 
 /-- Once no request is in flight, a read cannot return anything but the price
 in the database, which is the last update acknowledged. -/
@@ -93,9 +93,9 @@ def verified : List Design := [.noCache, .leaseFlush]
 /-- `Safe`, strengthened until every step preserves it: a stale price, cached
 or about to be, means some writer has yet to delete it. -/
 private def Inv (d : Design) (s : State) : Prop :=
-  (∀ i, s.seen ≤ i → s.pc i = .start) ∧ (d = .noCache → s.cached = none) ∧
+  (∀ i, s.seen ≤ i → s.pc i = .start) ∧ (d = .noCache → s.cached = none ∧ s.lease = none) ∧
     ((∃ j, s.pc j = .committed) ∨
-      (∀ v, s.cached = some v → v = s.db) ∧ ∀ i v, s.pc i = .fetched v → s.lease = some i → v = s.db)
+      (s.cached = none ∨ s.cached = some s.db) ∧ ∀ i v, s.pc i = .fetched v → s.lease = some i → v = s.db)
 
 theorem safe {d : Design} (hd : d ∈ verified) :
     ∀ s, (system d).Reachable s → Safe s := by
@@ -103,15 +103,15 @@ theorem safe {d : Design} (hd : d ∈ verified) :
     intro s h quiet
     obtain ⟨seen, -, ⟨j, hj⟩ | ⟨fresh, -⟩⟩ := this s h
     · have := quiet j; have := seen j; grind
-    · grind
+    · exact fresh
   apply System.invariant
   · simp [Inv, system]
   · intro s a s' ⟨seen, plain, fresh⟩ hstep
     simp only [verified, List.mem_cons, List.not_mem_nil, or_false] at hd
-    cases a with
-    | crash => rcases hd with rfl | rfl <;> simp_all [system, Inv]
+    rcases hd with rfl | rfl <;> cases a with
+    | crash => simp [system] at hstep; subst hstep; simp_all [Inv]
     | step i op =>
-      rcases hd with rfl | rfl <;> cases op <;> cases hpc : s.pc i <;>
+      cases op <;> cases hpc : s.pc i <;>
         simp [system, handler, hpc] at hstep <;> subst hstep <;> grind [Inv]
 
 /-! ## Cost -/
