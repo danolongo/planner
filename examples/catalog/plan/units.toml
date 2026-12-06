@@ -1,0 +1,78 @@
+# How to price each unit of the catalog model on the machine the backend will
+# run on. Needs $POSTGRES (URI of a scratch database) and $REDIS (URI).
+# Every recipe uses one client, matching the model's uncontended paths.
+
+setup = '''
+psql "$POSTGRES" --quiet <<'SQL'
+DROP TABLE IF EXISTS probe_products;
+CREATE TABLE probe_products (id text PRIMARY KEY, price bigint NOT NULL);
+INSERT INTO probe_products SELECT generate_series(1, 1000000)::text, 1;
+SQL
+redis-cli -u "$REDIS" MSET probe:price 100 probe:lease L1 >/dev/null
+'''
+
+[http]
+measures = "accepting, routing and answering a read, at the agreed 2000 requests per second; an update also decodes a small body, taken to cost the same"
+unit = "ns"
+run = '''
+go build -o "${TMPDIR:-/tmp}/catalog-noop" units/noop/main.go
+PORT=18082 "${TMPDIR:-/tmp}/catalog-noop" & trap "kill $!" EXIT
+sleep 1
+echo '{"method": "GET", "url": "http://127.0.0.1:18082/products/k"}' |
+  vegeta attack -format=json -rate=2000 -duration=5s | vegeta report -type=json |
+  jq '{mean: .latencies.mean, p50: .latencies["50th"], p99: .latencies["99th"]}'
+'''
+
+[pgRead]
+measures = "SELECT of one price by product id, in a table of a million products (size assumed)"
+unit = "us"
+run = '''
+log=$(mktemp -d)
+pgbench "$POSTGRES" --no-vacuum --time=5 --log --log-prefix="$log/tx" --file=/dev/stdin >/dev/null <<'SQL'
+\set id random(1, 1000000)
+SELECT price FROM probe_products WHERE id = :id::text;
+SQL
+awk '{print $3}' "$log"/tx.*
+'''
+
+[pgUpsert]
+measures = "the design's upsert changing the price of an existing product and committing, disk sync included"
+unit = "us"
+run = '''
+log=$(mktemp -d)
+pgbench "$POSTGRES" --no-vacuum --time=5 --log --log-prefix="$log/tx" --file=/dev/stdin >/dev/null <<'SQL'
+\set id random(1, 1000000)
+\set price random(1, 100000)
+INSERT INTO probe_products (id, price) VALUES (:id::text, :price)
+  ON CONFLICT (id) DO UPDATE SET price = EXCLUDED.price;
+SQL
+awk '{print $3}' "$log"/tx.*
+'''
+
+[redisGet]
+measures = "GET of a cached price"
+unit = "ms"
+run = 'sh units/redis-latency.sh GET probe:price'
+
+[redisSet]
+measures = "SET of a price"
+unit = "ms"
+run = 'sh units/redis-latency.sh SET probe:price 100'
+
+[redisClaim]
+measures = "SET NX GET on a slot holding a price, which returns it; on an empty slot it measured the same"
+unit = "ms"
+run = 'sh units/redis-latency.sh SET probe:price L1 NX GET'
+
+[redisFill]
+measures = "the script that replaces the caller's lease, called by its hash; it writes the lease back so that every call succeeds"
+unit = "ms"
+run = '''
+fill=$(redis-cli -u "$REDIS" SCRIPT LOAD "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('SET', KEYS[1], ARGV[2]) end return false")
+sh units/redis-latency.sh EVALSHA "$fill" 1 probe:lease L1 L1
+'''
+
+[redisDel]
+measures = "DEL of a slot nothing has filled, as for a product updated but not read"
+unit = "ms"
+run = 'sh units/redis-latency.sh DEL probe:absent'
