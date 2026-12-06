@@ -3,7 +3,7 @@ defaultTargets = ["catalog"]
 
 [[require]]
 name = "planner"
-path = "/home/user/planner/lean"
+path = "../../../../lean"
 
 [[lean_lib]]
 name = "Catalog"
