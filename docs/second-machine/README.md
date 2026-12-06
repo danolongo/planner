@@ -221,7 +221,8 @@ completed 3,200–4,200 a second with a mean latency of 3 seconds; at 6,000 on
 
 Files `data/inventory/ramp-<machine>-<rate>[-b|-c|-d].json`. Unsuffixed runs
 were back to back; suffixed runs had a 20 second pause before each. The first
-`small` run at 2,000 was overwritten by its repeat.
+`small` and `tiny` runs at 2,000, the two that collapsed, were overwritten by
+their repeats; their figures above come from the run log.
 
 | Machine | Applied | Completed per second | Mean latency |
 |---|---|---|---|
