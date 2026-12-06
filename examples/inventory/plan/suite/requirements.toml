@@ -1,0 +1,15 @@
+# Agreed with the user during the grill phase.
+
+[metric]
+objective = "throughput"
+target = 1000  # requests per second, sustained
+
+# The load the metric must hold under.
+[load]
+rate = 1200  # requests per second
+seconds = 10
+
+# Share of reserve requests that find enough stock, and that hit a sold-out item.
+[workload]
+available = 0.8
+soldOut = 0.2

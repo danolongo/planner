@@ -1,0 +1,14 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"type": "path",
+   "scope": "",
+   "name": "planner",
+   "manifestFile": "lake-manifest.json",
+   "inherited": false,
+   "dir": "/home/user/planner/lean",
+   "copy": false,
+   "configFile": "lakefile.toml"}],
+ "name": "inventory",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}
