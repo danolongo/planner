@@ -2,6 +2,7 @@
   "name": "planner",
   "version": "0.1.0",
   "description": "Plans a backend by challenging the requirements, proving candidate designs in Lean, ranking them on measured hardware, and building the winner against a sealed stress-test suite.",
+  "author": { "name": "danolongo" },
   "repository": "https://github.com/danolongo/planner",
   "keywords": ["backend", "planning", "lean", "stress-testing"]
 }
