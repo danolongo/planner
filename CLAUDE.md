@@ -28,6 +28,8 @@ Forward these rules verbatim to every subagent that writes code.
 
 - `lake -d lean build` checks every proof; `lake -d lean exe order-service` prints the design verdicts.
 - `uv run pytest` runs the Python tests.
+- The example suite needs local stores: `service postgresql start` and
+  `redis-server --daemonize yes`, then see the README.
 - Cloud sessions cannot reach `release.lean-lang.org`, so `elan` cannot install
   Lean there. Unpack the release archive from the `leanprover/lean4` GitHub
   releases instead and put its `bin` on the `PATH`.
