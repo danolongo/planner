@@ -21,41 +21,28 @@ To try it from a checkout, start Claude Code with `claude --plugin-dir .`.
 
 | Path | Role |
 |---|---|
-| `skills/plan-backend/` | The skill: grill, formalize, price and rank, freeze the tests, build |
-| `agents/` | The test author, who writes the sealed suite, and the builder, who cannot change it |
+| `skills/plan-backend/SKILL.md` | The skill: grill, formalize, price and rank, freeze the tests, build |
 | `skills/plan-backend/units.md` | Catalogue of worked measurement recipes the agent chooses from and adapts |
+| `skills/plan-backend/example.md` | One complete plan, file by file, for the agent to imitate |
+| `agents/` | The test author, who writes the sealed suite, and the builder, who cannot change it |
 | `lean/Planner/Core.lean` | Transition systems, the invariant rule, bounded counterexample search |
 | `lean/Planner/Metric.lean` | Rules that combine unit prices into predictions, each with its assumption |
-| `lean/OrderService.lean` | Example model: four designs of an idempotent order write path, with its own units |
+| `lean/Planner/Interface.lean` | How a model reads prices, requirements and machine facts |
 | `planner/machine.py` | Detects the local machine as a table of facts; deployment targets are added beside it |
 | `planner/probe.py` | Runs a plan's measurement recipes and records the machine they ran on; knows no technology |
 | `planner/rank.py` | Hands prices, requirements and the target machine's facts to the Lean model, which does the ranking |
-| `examples/order-service/units.toml` | The example's recipes: what each of its units costs on this machine |
 | `planner/runner.py` | Seals a test suite and runs it against a submitted backend |
 | `planner/fixtures.py` | What every sealed suite gets: the backend, its database, load generation, the Lean oracle |
-| `planner/server.py` | MCP server through which the builder submits a backend |
-| `examples/order-service/suite/` | The sealed suite: requirements, functional tests, stress tests |
-| `examples/order-service/backend/` | A reference Go backend built to the winning design |
+| `planner/server.py` | MCP server through which a backend can be submitted from another machine |
+| `docs/examples/` | The backends planned and measured while developing the skill, and what they showed |
 
-## Running the example by hand
+The repository holds the skill and the tools it calls, and no example code.
+Three backends were built with it; their designs, results and findings are
+written up in [docs/examples](docs/examples/README.md).
 
-Needs Lean 4.36, `uv`, Go, `vegeta`, `jq`, `pgbench`, `redis-benchmark`, and a scratch Postgres and Redis.
+## Checking a change
 
 ```sh
-# Plan: verdicts and paths from Lean, units priced on this machine, ranked by the model.
-lake -d lean exe order-service > designs.json
-export POSTGRES=postgresql://user:pass@host/scratch REDIS=redis://host:6379
-uv run python -m planner.machine > machines.toml
-uv run python -m planner.probe examples/order-service/units.toml > prices.json
-uv run python -m planner.rank examples/order-service/suite/requirements.toml machines.toml prices.json lake -d lean exe order-service
-
-# Test: seal the suite together with the Lean model, then run a backend against it.
-export PLANNER_POSTGRES=postgresql://user:pass@host/postgres
-seal=$(uv run python -m planner.runner seal examples/order-service/suite lean)
-uv run python -m planner.runner run $seal examples/order-service/backend examples/order-service/suite lean
-
-uv run pytest
+lake -d lean build   # the core's proofs
+uv run pytest        # the tools
 ```
-
-In local mode the seal makes tampering evident, not impossible: the builder
-shares the machine. Run the MCP server on a separate host for a hard boundary.

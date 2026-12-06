@@ -35,10 +35,12 @@ Forward these rules verbatim to every subagent that writes code.
 
 ## Commands
 
-- `lake -d lean build` checks every proof; `lake -d lean exe order-service` prints the design verdicts.
+- `lake -d lean build` checks the core's proofs.
 - `uv run pytest` runs the Python tests.
-- The example suite needs local stores: `service postgresql start` and
-  `redis-server --daemonize yes`, then see the README.
+- The repository holds no example code. `skills/plan-backend/example.md` is
+  the worked example the skill imitates, and `docs/examples/` records the
+  backends built with it and what they showed. Keep both current when the
+  core changes: nothing compiles the listings in `example.md`.
 - Cloud sessions cannot reach `release.lean-lang.org`, so `elan` cannot install
   Lean there. Unpack the release archive from the `leanprover/lean4` GitHub
   releases instead and put its `bin` on the `PATH`.
