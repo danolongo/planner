@@ -17,6 +17,12 @@ with its model in `${CLAUDE_PLUGIN_ROOT}/lean`.
 
 ## 1. Grill
 
+Before the first question, record the machine you are running on:
+
+```sh
+PLANNER planner.machine > plan/machines.toml
+```
+
 Interrogate the user until nothing below is vague. Ask one question at a time,
 give your recommended answer with each, and challenge answers that are
 convenient rather than true ("it never fails", "as fast as possible").
@@ -29,17 +35,25 @@ convenient rather than true ("it never fails", "as fast as possible").
 - **Load and workload**: the request rate the metric must hold under, and the
   share of requests in each case that costs differently (first request against
   retry, hit against miss).
-- **Hardware**: the instance type and where the stores run relative to the
-  backend. Ask even for cloud deployments: shared cores, burst credits and
-  network disks change the answer.
+- **Machines**: where the backend will run. Show the user what was detected
+  as `local` and ask whether that is the deployment target; it often is not.
+  For each target add a named table to `plan/machines.toml` with the facts
+  the user gives, in the names `local` uses where they apply: cores, memory,
+  and whatever else limits it, such as a cap on concurrent requests, an
+  instance count, a start-up delay, burst credits or a network disk. Ask
+  where the stores run relative to the backend. Then ask whether measurements
+  can be run on the target or on a machine like it; if they cannot, tell the
+  user now that the plan will order the designs but not predict their figures.
+- **Data**: how large it will be and how unevenly requests fall on it, such
+  as the number of hot keys. These go in a `[data]` table of the requirements.
 - **Stack**: language and stores.
 - **What can be measured**: where the stores to measure against are and how to
-  reach them, how large the data will be, and which operations the user
-  expects to dominate or to contend. Settle this now so that pricing does not
+  reach them, and which operations the user expects to dominate or to
+  contend. Settle this now so that pricing does not
   have to come back with questions.
 
 Write the result to `plan/suite/requirements.toml` in the example's format and
-read it back to the user for agreement.
+read it and `plan/machines.toml` back to the user for agreement.
 
 ## 2. Formalize
 
@@ -64,9 +78,18 @@ workload is the path of units a request takes.
 Name the executable `model`. It must behave as the example's `Main.lean` does:
 
 - with no argument it prints every design's verdict, counterexample and paths;
-- with `predict` it reads the prices and requirements and prints the proven
-  designs ranked for the user's metric, each with whether it meets the target;
+- with `predict` it reads the prices, the requirements and the target
+  machine's facts, and prints the proven designs ranked for the user's
+  metric, each with whether it meets the target;
 - with `check` it reads observations and prints those that violate `Safe`.
+
+A model assumes nothing about the machine or the data. Whatever a design
+depends on, such as the number of cores or of hot keys, it reads with `need`
+from the machine's facts or the requirements, as
+`${CLAUDE_PLUGIN_ROOT}/examples/inventory/plan/model/Main.lean` does. What a
+design chooses for itself, such as a pool's size, stays in the model, written
+in terms of those facts. If a fact it needs was never asked for, ask the user
+and add it to `plan/machines.toml`; do not guess it.
 
 Rules:
 
@@ -103,19 +126,38 @@ covers, tell the user what the prediction leaves out rather than stretching a
 rule to fit.
 
 **Price the units.** Write `plan/units.toml` with one recipe per unit, adapted
-from [units.md](units.md), and run it on the hardware the backend will run on:
+from [units.md](units.md). Prices hold only for the machine they are measured
+on, so run the probe on the target if the user said that is possible, naming
+the machine, and otherwise here:
 
 ```sh
-PLANNER planner.probe plan/units.toml > plan/calibration.json
-PLANNER planner.rank plan/suite/requirements.toml plan/calibration.json lake -d plan/model exe model
+PLANNER planner.probe --machine local plan/units.toml > plan/prices/local.json
 ```
 
-Read the fingerprint before the ranking. If it is not the hardware the user
-named, say the ranking only holds for this machine. Point out a CPU limit,
-a memory limit, or steal above a few percent, since each makes the figures
-less stable. Show the ranking with its predicted figures against the target
-and name the winner; if the top two are within a tenth of each other, say so
-and let the user choose.
+Point out steal above a few percent, which makes the figures less stable.
+
+**Rank for the target.** Name the machine to predict for and the prices to use:
+
+```sh
+PLANNER planner.rank --machine production plan/suite/requirements.toml plan/machines.toml plan/prices/local.json lake -d plan/model exe model
+```
+
+Read `absolute` in the answer before anything else:
+
+- `true`: the prices were measured on that machine, and the figures are
+  predictions for it.
+- `false`: the prices come from another machine. The order of the designs is
+  the best available evidence, and anything proven with
+  `Path.time_le_of_sublist` holds regardless, but the figures are not
+  predictions. Say so, and do not scale prices by the ratio of two machines'
+  specifications to make them look like predictions.
+
+When the target is not `local`, rank for `local` as well. That prediction is
+the one the build phase can check, and how well it holds says how far to
+trust the model on the target.
+
+Show the ranking against the target and name the winner; if the top two are
+within a tenth of each other, say so and let the user choose.
 
 ## 4. Freeze the tests
 
@@ -144,9 +186,10 @@ PLANNER planner.runner run SEAL backend plan/suite plan/model
 
 When the builder reports success, run that command yourself. Check that the
 seal in the result is the one the user holds, then report to the user: every
-test's verdict, the measured metric beside the prediction and the target, and
-the hardware fingerprint it was measured on. A measurement on other hardware
-than the target is a rehearsal, not a result; say which it was.
+test's verdict, the measured metric beside the prediction for the machine it
+ran on and the target, and that machine's fingerprint. A measurement on
+another machine than the deployment target is a rehearsal, not a result; say
+which it was.
 
 Be plain about the limit of local mode: the builder shares this machine, so the
 seal makes tampering evident rather than impossible.

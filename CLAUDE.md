@@ -25,6 +25,9 @@ Forward these rules verbatim to every subagent that writes code.
 - Specs, invariants, cost model, trace oracle: Lean 4.
 - Python orchestrates native measurement tools; it never sits in the
   measurement path itself.
+- A plan names its machines: `local`, detected, and the deployment targets,
+  agreed with the user. Prices belong to the machine they were measured on.
+  A model reads the facts it depends on and assumes none.
 - The plugin's code names no technology. Units are declared by each model,
   measured by recipes in the plan, and combined by the rules in
   `lean/Planner/Metric.lean`. Technology knowledge belongs in

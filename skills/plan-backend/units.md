@@ -2,7 +2,8 @@
 
 A unit is one kind of operation a design performs that takes time worth
 counting. The model declares the units; `plan/units.toml` gives each a recipe
-that measures it on the hardware the backend will run on. This catalogue is a
+that measures it on the machine the probe runs on, which should be the
+deployment target whenever that can be reached. This catalogue is a
 set of worked recipes to choose from and adapt. It is not a list of what is
 allowed: a system built on anything else gets recipes written the same way.
 
@@ -17,6 +18,10 @@ allowed: a system built on anything else gets recipes written the same way.
   and one that is refused are different units.
 - **Include the work around the stores.** Request handling, serialisation,
   hashing and calls to other services are units too, and are often the largest.
+- **Include what the machine does to a request.** Where instances start on
+  demand, starting one is a unit, and the share of requests that pay it is a
+  case of the workload. Where the platform caps concurrent requests, that cap
+  is a fact of the machine and the number of servers of a resource.
 - **One client per recipe** unless the unit is about contention. Waiting is
   the business of the rules in `Planner.Metric`, not of the prices.
 - If nothing here fits and you cannot see how to measure a unit, ask the user.
@@ -122,8 +127,8 @@ ping -c 100 -i 0.2 "$PEER" | sed -n 's/.*time=\([0-9.]*\) ms/\1/p'   # milliseco
 ### Work on the CPU
 
 Hashing, signing, compressing, rendering: benchmark the real function in the
-language of the backend. On shared or burstable cores, read the fingerprint's
-CPU limit and the probe's steal figure before trusting it.
+language of the backend. On shared or burstable cores, read the machine's
+`cores` and the probe's steal figure before trusting it.
 
 ```sh
 go test -bench=Hash -count=10 ./units/hash | awk '/ns\/op/ {print $3}'   # nanoseconds
