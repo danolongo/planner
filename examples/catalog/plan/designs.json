@@ -1,38 +1,38 @@
 [{"proved": true,
+  "paths":
+  {"update": ["http", "pgUpsert"],
+   "miss": ["http", "pgRead"],
+   "hit": ["http", "pgRead"]},
   "design": "noCache",
-  "counterexample": null,
-  "costs":
-  {"update": {"dbWrites": 1, "dbReads": 0, "cacheOps": 0},
-   "miss": {"dbWrites": 0, "dbReads": 1, "cacheOps": 0},
-   "hit": {"dbWrites": 0, "dbReads": 1, "cacheOps": 0}}},
+  "counterexample": null},
  {"proved": false,
+  "paths":
+  {"update": ["http", "pgUpsert", "redisDel"],
+   "miss": ["http", "redisGet", "pgRead", "redisSet"],
+   "hit": ["http", "redisGet"]},
   "design": "cacheAside",
   "counterexample":
   [{"step": {"op": "get", "i": 0}},
    {"step": {"op": "get", "i": 0}},
    {"step": {"op": {"put": {"price": 1}}, "i": 1}},
    {"step": {"op": {"put": {"price": 1}}, "i": 1}},
-   {"step": {"op": "get", "i": 0}}],
-  "costs":
-  {"update": {"dbWrites": 1, "dbReads": 0, "cacheOps": 1},
-   "miss": {"dbWrites": 0, "dbReads": 1, "cacheOps": 2},
-   "hit": {"dbWrites": 0, "dbReads": 0, "cacheOps": 1}}},
+   {"step": {"op": "get", "i": 0}}]},
  {"proved": false,
+  "paths":
+  {"update": ["http", "pgUpsert", "redisDel"],
+   "miss": ["http", "redisClaim", "pgRead", "redisFill"],
+   "hit": ["http", "redisClaim"]},
   "design": "lease",
   "counterexample":
   [{"step": {"op": "get", "i": 0}},
    {"step": {"op": "get", "i": 0}},
    {"step": {"op": {"put": {"price": 1}}, "i": 1}},
    {"step": {"op": "get", "i": 0}},
-   "crash"],
-  "costs":
-  {"update": {"dbWrites": 1, "dbReads": 0, "cacheOps": 1},
-   "miss": {"dbWrites": 0, "dbReads": 1, "cacheOps": 2},
-   "hit": {"dbWrites": 0, "dbReads": 0, "cacheOps": 1}}},
+   "crash"]},
  {"proved": true,
+  "paths":
+  {"update": ["http", "pgUpsert", "redisDel"],
+   "miss": ["http", "redisClaim", "pgRead", "redisFill"],
+   "hit": ["http", "redisClaim"]},
   "design": "leaseFlush",
-  "counterexample": null,
-  "costs":
-  {"update": {"dbWrites": 1, "dbReads": 0, "cacheOps": 1},
-   "miss": {"dbWrites": 0, "dbReads": 1, "cacheOps": 2},
-   "hit": {"dbWrites": 0, "dbReads": 0, "cacheOps": 1}}}]
+  "counterexample": null}]
