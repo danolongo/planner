@@ -1,0 +1,21 @@
+{
+  "machine": "tiny",
+  "priced_on": "local",
+  "absolute": false,
+  "ranking": [
+    {
+      "targetNs": 20000000,
+      "p99BoundNs": 1335515,
+      "meetsTarget": true,
+      "meanNs": 638216,
+      "design": "upsert"
+    },
+    {
+      "targetNs": 20000000,
+      "p99BoundNs": 1477515,
+      "meetsTarget": true,
+      "meanNs": 692870,
+      "design": "cacheFirst"
+    }
+  ]
+}

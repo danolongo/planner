@@ -1,0 +1,21 @@
+{
+  "machine": "small",
+  "priced_on": "local",
+  "absolute": false,
+  "ranking": [
+    {
+      "targetNs": 5000000,
+      "p99BoundNs": 1137674,
+      "meetsTarget": true,
+      "meanAtRateNs": 344328,
+      "design": "noCache"
+    },
+    {
+      "targetNs": 5000000,
+      "p99BoundNs": 1208674,
+      "meetsTarget": true,
+      "meanAtRateNs": 304942,
+      "design": "leaseFlush"
+    }
+  ]
+}

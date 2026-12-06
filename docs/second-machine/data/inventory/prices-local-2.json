@@ -1,0 +1,47 @@
+{
+  "machine": "local",
+  "fingerprint": {
+    "cores": 4,
+    "memory_bytes": 16868786176,
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "virtualized": true
+  },
+  "steal_percent": 0.2,
+  "prices": {
+    "http": {
+      "mean": 252218,
+      "p50": 242816,
+      "p99": 467179
+    },
+    "pgRead": {
+      "mean": 57912,
+      "p50": 54000,
+      "p99": 97000
+    },
+    "pgCommit": {
+      "mean": 217852,
+      "p50": 185000,
+      "p99": 560910
+    },
+    "pgRefused": {
+      "mean": 61097,
+      "p50": 56000,
+      "p99": 126000
+    },
+    "redisGet": {
+      "mean": 38000,
+      "p50": 39000,
+      "p99": 79000
+    },
+    "redisSet": {
+      "mean": 37000,
+      "p50": 39000,
+      "p99": 71000
+    },
+    "redisScript": {
+      "mean": 40000,
+      "p50": 39000,
+      "p99": 71000
+    }
+  }
+}

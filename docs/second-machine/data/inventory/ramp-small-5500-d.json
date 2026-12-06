@@ -1,0 +1,35 @@
+{
+  "sealed": "2cb45f825fff1f21673f80b2db31f4f18618839c2d4a58a2f6b080b8248045da",
+  "fingerprint": {
+    "cores": 2,
+    "memory_bytes": 16868786176,
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "virtualized": true
+  },
+  "passed": true,
+  "tests": [
+    {
+      "test": "test_functional::test_a_reservation_is_granted_exactly_when_the_stock_covers_it",
+      "passed": true,
+      "detail": null,
+      "measured": {}
+    },
+    {
+      "test": "test_stress::test_races_and_a_crash_never_break_the_invariant",
+      "passed": true,
+      "detail": null,
+      "measured": {}
+    },
+    {
+      "test": "test_stress::test_meets_the_metric_under_the_agreed_load",
+      "passed": true,
+      "detail": null,
+      "measured": {
+        "mean": 1.099860546,
+        "p50": 1.096703109,
+        "p99": 1.7709375,
+        "throughput": 4696.871946411944
+      }
+    }
+  ]
+}

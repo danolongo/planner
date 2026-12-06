@@ -1,0 +1,32 @@
+{
+  "machine": "small",
+  "priced_on": "small",
+  "absolute": true,
+  "ranking": [
+    {
+      "targetPerSecond": 1000,
+      "sustainedPerSecond": 1200,
+      "resourcesPerSecond": {
+        "hotRows": 19151,
+        "cores": 4306,
+        "connections": 36112
+      },
+      "meetsTarget": true,
+      "design": "conditionalUpdate",
+      "capacityPerSecond": 4306
+    },
+    {
+      "targetPerSecond": 1000,
+      "sustainedPerSecond": 1200,
+      "resourcesPerSecond": {
+        "redis": 25641,
+        "hotRows": 19151,
+        "cores": 4075,
+        "connections": 38302
+      },
+      "meetsTarget": true,
+      "design": "soldOutFlag",
+      "capacityPerSecond": 4075
+    }
+  ]
+}
