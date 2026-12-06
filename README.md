@@ -1,15 +1,28 @@
 # Planner
 
-A Claude Code plugin (in progress) that plans and builds backends. It questions
-the user until the requirements are precise, models candidate designs in Lean,
-discards the ones it can refute, proves the rest safe, and ranks the survivors
-against the user's own performance metric using costs measured on the target
-hardware. The winner is then built against a sealed stress-test suite.
+A Claude Code plugin that plans and builds backends. It questions the user
+until the requirements are precise, models candidate designs in Lean, discards
+the ones it can refute, proves the rest safe, and ranks the survivors against
+the user's own performance metric using costs measured on the target hardware.
+The winner is then built against a sealed stress-test suite.
 
-## What exists so far
+## Using it
+
+```
+/plugin install planner --marketplace danolongo/planner
+/planner:plan-backend an order service that never double-charges
+```
+
+The skill needs Lean 4.36, `uv`, `vegeta`, `pgbench` and `redis-benchmark` on
+the machine, plus a scratch Postgres and Redis to measure and test against.
+To try it from a checkout, start Claude Code with `claude --plugin-dir .`.
+
+## What is in the repo
 
 | Path | Role |
 |---|---|
+| `skills/plan-backend/` | The skill: grill, formalize, price and rank, freeze the tests, build |
+| `agents/` | The test author, who writes the sealed suite, and the builder, who cannot change it |
 | `lean/Planner/Core.lean` | Transition systems, the invariant rule, bounded counterexample search, cost units |
 | `lean/OrderService.lean` | Example model: four designs of an idempotent order write path |
 | `planner/probe.py` | Measures each cost unit on this machine and fingerprints the hardware |
@@ -20,7 +33,7 @@ hardware. The winner is then built against a sealed stress-test suite.
 | `examples/order-service/suite/` | The sealed suite: requirements, functional tests, stress tests |
 | `examples/order-service/backend/` | A reference Go backend built to the winning design |
 
-## Running the example
+## Running the example by hand
 
 Needs Lean 4.36, `uv`, Go, `vegeta`, `pgbench`, `redis-benchmark`, and a scratch Postgres and Redis.
 

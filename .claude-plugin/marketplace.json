@@ -1,0 +1,11 @@
+{
+  "name": "planner",
+  "owner": { "name": "danolongo" },
+  "plugins": [
+    {
+      "name": "planner",
+      "source": "./",
+      "description": "Plans a backend by proving designs in Lean, ranking them on measured hardware, and building the winner against a sealed stress-test suite."
+    }
+  ]
+}
