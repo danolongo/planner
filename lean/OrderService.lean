@@ -1,4 +1,5 @@
 import Planner.Core
+import Planner.Metric
 
 /-!
 The idempotent write path of an order service: `POST /orders` carrying an
@@ -23,6 +24,23 @@ inductive Design
   | cacheArbiter
   deriving DecidableEq, Repr
 
+/-- The operations worth pricing. Each is measured on the target hardware by
+the recipe of the same name in `examples/order-service/units.toml`. -/
+inductive Op
+  /-- Accepting, routing and answering one HTTP request. -/
+  | http
+  /-- `SELECT` of one row by a unique key. -/
+  | pgRead
+  /-- A statement that commits a row, disk sync included. -/
+  | pgCommit
+  /-- An `INSERT` refused by the unique key, which commits nothing. -/
+  | pgConflict
+  | redisGet
+  | redisSet
+  deriving DecidableEq, Repr
+
+def Op.all : List Op := [.http, .pgRead, .pgCommit, .pgConflict, .redisGet, .redisSet]
+
 /-- Where a request handler is in its design's sequence of operations. -/
 inductive Pc
   | start | absent | conflict | miss | claimed | stored | done
@@ -36,29 +54,28 @@ structure State where
   acked : Bool := false
   pc : Nat → Pc := fun _ => .start
 
-/-- One atomic store operation of a handler: where it goes next, what the
-operation costs, and its effect on the stores. A failed insert commits nothing,
-so it is priced as a read. -/
-def handler : Design → Pc → State → Option (Pc × Cost × State)
+/-- One atomic store operation of a handler: where it goes next, which
+operation it performed, and its effect on the stores. -/
+def handler : Design → Pc → State → Option (Pc × Op × State)
   | .checkThenInsert, .start, s =>
-    some (if s.orders = 0 then .absent else .done, { dbReads := 1 }, s)
+    some (if s.orders = 0 then .absent else .done, .pgRead, s)
   | .checkThenInsert, .absent, s =>
-    some (.done, { dbWrites := 1 }, { s with orders := s.orders + 1 })
+    some (.done, .pgCommit, { s with orders := s.orders + 1 })
   | .upsert, .start, s =>
-    some (if s.orders = 0 then (.done, { dbWrites := 1 }, { s with orders := 1 })
-      else (.conflict, { dbReads := 1 }, s))
-  | .upsert, .conflict, s => some (.done, { dbReads := 1 }, s)
+    some (if s.orders = 0 then (.done, .pgCommit, { s with orders := 1 })
+      else (.conflict, .pgConflict, s))
+  | .upsert, .conflict, s => some (.done, .pgRead, s)
   | .cacheFirst, .start, s =>
-    some (if s.cached then .done else .miss, { cacheOps := 1 }, s)
+    some (if s.cached then .done else .miss, .redisGet, s)
   | .cacheFirst, .miss, s =>
-    some (if s.orders = 0 then (.stored, { dbWrites := 1 }, { s with orders := 1 })
-      else (.conflict, { dbReads := 1 }, s))
-  | .cacheFirst, .conflict, s => some (.stored, { dbReads := 1 }, s)
-  | .cacheFirst, .stored, s => some (.done, { cacheOps := 1 }, { s with cached := true })
+    some (if s.orders = 0 then (.stored, .pgCommit, { s with orders := 1 })
+      else (.conflict, .pgConflict, s))
+  | .cacheFirst, .conflict, s => some (.stored, .pgRead, s)
+  | .cacheFirst, .stored, s => some (.done, .redisSet, { s with cached := true })
   | .cacheArbiter, .start, s =>
-    some (if s.cached then .done else .claimed, { cacheOps := 1 }, { s with cached := true })
+    some (if s.cached then .done else .claimed, .redisSet, { s with cached := true })
   | .cacheArbiter, .claimed, s =>
-    some (.done, { dbWrites := 1 }, { s with orders := s.orders + 1 })
+    some (.done, .pgCommit, { s with orders := s.orders + 1 })
   | _, _, _ => none
 
 /-- Action `i` lets request `i` perform its next operation. -/
@@ -108,21 +125,27 @@ theorem handler_progress {d pc s pc' c s'} (h : handler d pc s = some (pc', c, s
     cases d <;> cases pc <;> simp [handler, ho, hc] at h <;>
     obtain ⟨rfl, -, -⟩ := h <;> simp [Pc.remaining]
 
-/-- Total cost of serving one request with no other request in flight. -/
-def serve (d : Design) (s : State) : Nat → Cost × State
-  | 0 => ({}, s)
+/-- The store operations of one request served with no other in flight. -/
+def serve (d : Design) (s : State) : Nat → Path Op × State
+  | 0 => ([], s)
   | fuel + 1 =>
     match handler d (s.pc 0) s with
-    | none => ({}, s)
-    | some (pc, c, s') =>
+    | none => ([], s)
+    | some (pc, op, s') =>
       let (rest, final) := serve d { s' with pc := fun _ => pc } fuel
-      (c + rest, final)
+      (op :: rest, final)
 
-/-- Cost of the first request for a key. -/
-def freshCost (d : Design) : Cost := (serve d {} 4).1
+/-- The first request for a key. -/
+def freshPath (d : Design) : Path Op := .http :: (serve d {} 4).1
 
-/-- Cost of a retry once the first request has completed. -/
-def duplicateCost (d : Design) : Cost :=
-  (serve d { (serve d {} 4).2 with pc := fun _ => .start } 4).1
+/-- A retry once the first request has completed. -/
+def duplicatePath (d : Design) : Path Op :=
+  .http :: (serve d { (serve d {} 4).2 with pc := fun _ => .start } 4).1
+
+/-- On any hardware, a first request costs the cached design at least what it
+costs the plain one: the cache can only pay for itself on retries. -/
+theorem fresh_upsert_le_cacheFirst (price : Prices Op) :
+    (freshPath .upsert).time price ≤ (freshPath .cacheFirst).time price :=
+  Path.time_le_of_sublist price (by decide)
 
 end OrderService

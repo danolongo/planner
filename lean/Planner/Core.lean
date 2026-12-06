@@ -1,21 +1,8 @@
 /-!
 The core every backend model is written against: a transition system, the
-invariant proof rule, a bounded search for counterexamples, and the cost units
-that the hardware probes put a price on.
+invariant proof rule, and a bounded search for counterexamples.
 -/
 namespace Planner
-
-/-- Resource operations performed by a request. Each field is one unit that the
-probe suite measures on the target hardware. -/
-structure Cost where
-  dbReads : Nat := 0
-  /-- Committed writes, so each one includes a disk sync. -/
-  dbWrites : Nat := 0
-  cacheOps : Nat := 0
-  deriving DecidableEq, Repr
-
-instance : Add Cost where
-  add a b := ⟨a.dbReads + b.dbReads, a.dbWrites + b.dbWrites, a.cacheOps + b.cacheOps⟩
 
 /-- An initial state and a partial step function; `none` means the action is
 not enabled. -/
