@@ -1,0 +1,13 @@
+name = "catalog"
+defaultTargets = ["catalog"]
+
+[[require]]
+name = "planner"
+path = "/home/user/planner/lean"
+
+[[lean_lib]]
+name = "Catalog"
+
+[[lean_exe]]
+name = "catalog"
+root = "Main"

@@ -1,0 +1,10 @@
+# How the runner builds and starts a submitted backend. The backend must listen
+# on $PORT, use the Postgres database at $DATABASE_URL, and keep each item's
+# stock of record in a table `items` with columns `sku` (text) and `stock`
+# (integer). The tests read that table directly.
+build = ["go", "build", "-o", "server", "."]
+start = ["./server"]
+health = "/health"
+
+# Checks observations against the invariant proven in the Lean model.
+oracle = ["lake", "-d", "../model", "exe", "inventory", "check"]
