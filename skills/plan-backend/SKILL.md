@@ -33,6 +33,10 @@ convenient rather than true ("it never fails", "as fast as possible").
   backend. Ask even for cloud deployments: shared cores, burst credits and
   network disks change the answer.
 - **Stack**: language and stores.
+- **What can be measured**: where the stores to measure against are and how to
+  reach them, how large the data will be, and which operations the user
+  expects to dominate or to contend. Settle this now so that pricing does not
+  have to come back with questions.
 
 Write the result to `plan/suite/requirements.toml` in the example's format and
 read it back to the user for agreement.
@@ -47,15 +51,22 @@ name = "planner"
 path = "${CLAUDE_PLUGIN_ROOT}/lean"
 ```
 
-Model the system as the example does: a state, one atomic store operation per
+Model the system as the example does: a state, one atomic operation per
 handler step, an interleaving scheduler, the invariants as a decidable `Safe`,
-and at least three candidate designs including the obvious naive one. Costs use
-the units of `Planner.Cost`; if a design needs a unit that is not there, stop
-and tell the user, because nothing measures it yet.
+and at least three candidate designs including the obvious naive one.
 
-The executable must behave as the example's `Main.lean` does: with no argument
-it prints every design's verdict, counterexample and per-case costs; with
-`check` it reads observations and prints those that violate `Safe`.
+The model declares its own **units**: the operations its designs perform that
+take time worth counting. Nothing in the core names a technology, so choose
+units for this system, reading [units.md](units.md) for how to choose them and
+for worked examples. Each handler step performs one unit, and each case of the
+workload is the path of units a request takes.
+
+Name the executable `model`. It must behave as the example's `Main.lean` does:
+
+- with no argument it prints every design's verdict, counterexample and paths;
+- with `predict` it reads the prices and requirements and prints the proven
+  designs ranked for the user's metric, each with whether it meets the target;
+- with `check` it reads observations and prints those that violate `Safe`.
 
 Rules:
 
@@ -63,6 +74,8 @@ Rules:
 - A design is proven only if it is in the list the safety theorem covers.
 - Never weaken an invariant to get a proof through. If you cannot prove a
   design, report it as unproven.
+- Where one design's path is contained in another's, prove it with
+  `Path.time_le_of_sublist`: that ranking holds on any hardware.
 
 Save the output as `plan/designs.json`, then explain it to the user in plain
 language: each invariant, each refuted design told as the story of its
@@ -71,19 +84,38 @@ code; say where it is for anyone who wants to read it.
 
 ## 3. Price and rank
 
-Measure the cost units on the hardware the backend will run on, against a
-scratch Postgres and Redis whose addresses the user gives you:
+**Choose the rules.** `${CLAUDE_PLUGIN_ROOT}/lean/Planner/Metric.lean` holds the
+rules that turn prices into predictions, each stating the assumption it rests
+on. In `predict`, use the ones whose assumptions fit this system and this
+metric, and say in its doc comment why they apply:
+
+| The metric is about | Rule |
+|---|---|
+| Mean latency | `Workload.mean` with mean prices |
+| A latency percentile | `Workload.worst` with percentile prices |
+| Whether a rate can be sustained | `Resource.sustains` for every resource requests queue for |
+| The highest sustainable rate | the smallest `Resource.capacity` |
+| Latency at a given rate, when a resource runs hot | add `Resource.queued` for that resource |
+
+A resource is anything with a fixed number of servers: a connection pool, the
+cores, a lock on a hot row. If the system has behaviour none of the rules
+covers, tell the user what the prediction leaves out rather than stretching a
+rule to fit.
+
+**Price the units.** Write `plan/units.toml` with one recipe per unit, adapted
+from [units.md](units.md), and run it on the hardware the backend will run on:
 
 ```sh
-PLANNER planner.probe POSTGRES_URI REDIS_URI > plan/calibration.json
-PLANNER planner.rank plan/designs.json plan/calibration.json plan/suite/requirements.toml
+PLANNER planner.probe plan/units.toml > plan/calibration.json
+PLANNER planner.rank plan/suite/requirements.toml plan/calibration.json lake -d plan/model exe model
 ```
 
 Read the fingerprint before the ranking. If it is not the hardware the user
 named, say the ranking only holds for this machine. Point out a CPU limit,
 a memory limit, or steal above a few percent, since each makes the figures
-less stable. Show the ranking with its predicted figures and name the winner;
-if the top two are within a tenth of each other, say so and let the user choose.
+less stable. Show the ranking with its predicted figures against the target
+and name the winner; if the top two are within a tenth of each other, say so
+and let the user choose.
 
 ## 4. Freeze the tests
 

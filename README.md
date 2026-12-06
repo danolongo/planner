@@ -23,10 +23,13 @@ To try it from a checkout, start Claude Code with `claude --plugin-dir .`.
 |---|---|
 | `skills/plan-backend/` | The skill: grill, formalize, price and rank, freeze the tests, build |
 | `agents/` | The test author, who writes the sealed suite, and the builder, who cannot change it |
-| `lean/Planner/Core.lean` | Transition systems, the invariant rule, bounded counterexample search, cost units |
-| `lean/OrderService.lean` | Example model: four designs of an idempotent order write path |
-| `planner/probe.py` | Measures each cost unit on this machine and fingerprints the hardware |
-| `planner/rank.py` | Ranks the proven designs for a given metric and workload |
+| `skills/plan-backend/units.md` | Catalogue of worked measurement recipes the agent chooses from and adapts |
+| `lean/Planner/Core.lean` | Transition systems, the invariant rule, bounded counterexample search |
+| `lean/Planner/Metric.lean` | Rules that combine unit prices into predictions, each with its assumption |
+| `lean/OrderService.lean` | Example model: four designs of an idempotent order write path, with its own units |
+| `planner/probe.py` | Runs a plan's measurement recipes and fingerprints the hardware; knows no technology |
+| `planner/rank.py` | Hands prices and requirements to the Lean model, which does the ranking |
+| `examples/order-service/units.toml` | The example's recipes: what each of its units costs on this machine |
 | `planner/runner.py` | Seals a test suite and runs it against a submitted backend |
 | `planner/fixtures.py` | What every sealed suite gets: the backend, its database, load generation, the Lean oracle |
 | `planner/server.py` | MCP server through which the builder submits a backend |
@@ -35,13 +38,14 @@ To try it from a checkout, start Claude Code with `claude --plugin-dir .`.
 
 ## Running the example by hand
 
-Needs Lean 4.36, `uv`, Go, `vegeta`, `pgbench`, `redis-benchmark`, and a scratch Postgres and Redis.
+Needs Lean 4.36, `uv`, Go, `vegeta`, `jq`, `pgbench`, `redis-benchmark`, and a scratch Postgres and Redis.
 
 ```sh
-# Plan: verdicts and costs from Lean, priced on this machine, ranked for the user's metric.
+# Plan: verdicts and paths from Lean, units priced on this machine, ranked by the model.
 lake -d lean exe order-service > designs.json
-uv run python -m planner.probe postgresql://user:pass@host/scratch redis://host:6379 > calibration.json
-uv run python -m planner.rank designs.json calibration.json examples/order-service/suite/requirements.toml
+export POSTGRES=postgresql://user:pass@host/scratch REDIS=redis://host:6379
+uv run python -m planner.probe examples/order-service/units.toml > calibration.json
+uv run python -m planner.rank examples/order-service/suite/requirements.toml calibration.json lake -d lean exe order-service
 
 # Test: seal the suite together with the Lean model, then run a backend against it.
 export PLANNER_POSTGRES=postgresql://user:pass@host/postgres
