@@ -1,9 +1,9 @@
-import Lean.Data.Json
+import Planner.Interface
 import Inventory
 
-open Lean Inventory
+open Lean Planner Inventory
 
-deriving instance ToJson for Planner.Cost, Design
+deriving instance ToJson for Op, Design
 
 /-- What the stress test saw for one item. -/
 structure Observation where
@@ -16,7 +16,7 @@ structure Observation where
   acked : Nat
   deriving FromJson
 
-/-- Every design's verdict and costs, as JSON for the ranking step. -/
+/-- Every design's verdict, and the path each case of the workload takes. -/
 def report : IO Unit :=
   let designs := [Design.checkThenDecrement, .readThenWrite, .conditionalUpdate, .soldOutFlag,
     .writeBehind]
@@ -24,8 +24,71 @@ def report : IO Unit :=
     ("design", toJson d),
     ("proved", decide (d ∈ verified)),
     ("counterexample", toJson <| (system d 1 fun _ => 1).refute [0, 1] (decide <| Safe 1 ·) 6),
-    ("costs", Json.mkObj [
-      ("available", toJson (availableCost d)), ("soldOut", toJson (soldOutCost d))])]
+    ("paths", Json.mkObj [
+      ("available", toJson (availablePath d)), ("soldOut", toJson (soldOutPath d))])]
+
+/-- What requests queue for, on the agreed deployment: a 4-core machine that
+the backend shares with both stores.
+
+- `hotRows`: a committing `UPDATE` holds its item's row lock until the commit
+  is durable. Traffic is taken to fall equally on 4 hot items, which together
+  serve as 4 one-at-a-time locks.
+- `connections`: every Postgres statement holds one of the pool's 16
+  connections (four per core) for as long as it runs.
+- `redis`: Redis executes commands on a single thread.
+- `cores`: every unit is charged to the cores for its whole duration. -/
+def resources : List (Resource Op) := [
+  { name := "hotRows", servers := 4, uses := (· == .pgCommit) },
+  { name := "connections", servers := 16, uses := ([.pgRead, .pgCommit, .pgRefused].contains ·) },
+  { name := "redis", servers := 1, uses := ([.redisGet, .redisSet, .redisScript].contains ·) },
+  { name := "cores", servers := 4, uses := fun _ => true }]
+
+/-- Rank the proven designs for the user's metric: the rate of reserves, some
+finding stock and some a sold-out item, sustained under a higher applied rate.
+A rate is sustained when no resource is asked to be busy more than all of the
+time, so the rule is `Resource.capacity` for each of `resources`, at mean
+prices; the smallest is the design's capacity, and the target is met when
+every resource passes `Resource.sustains` at it. Both hold for any arrival
+pattern, which suits a load generator that is not random. The latency rules
+do not apply: nothing was asked about latency.
+
+The prediction is an upper bound on demand and so a lower bound on capacity
+for `cores` and `redis`: a price is the time a single client waits, which
+includes the round trip and, for a commit, a disk sync during which no core
+is busy. It leaves out:
+
+- the write-ahead log, which commits on different rows share: Postgres
+  flushes several commits in one sync, and no rule here models batching;
+- load that falls unequally on the hot items, where the busiest row saturates
+  before the four together do;
+- the request that takes an item's last unit and sets the flag, too rare to
+  be a case of the workload;
+- what happens above capacity: `sustainedPerSecond` assumes the excess
+  waits or is shed without slowing the rest.
+
+Reads one line of JSON holding the probe's `prices` and the user's
+`requirements`. -/
+def predict : IO Unit := do
+  let input ← IO.ofExcept (Json.parse (← (← IO.getStdin).getLine))
+  let rows ← IO.ofExcept do
+    let price ← input.getObjVal? "prices" >>= Prices.ofJson Op.all "mean"
+    let requirements ← input.getObjVal? "requirements"
+    let number factor table name :=
+      requirements.getObjVal? table >>= (·.getObjVal? name) >>= scaled factor
+    let (target, applied) := (← number 1 "metric" "target", ← number 1 "load" "rate")
+    let (available, soldOut) :=
+      (← number 1000 "workload" "available", ← number 1000 "workload" "soldOut")
+    pure <| verified.map fun d =>
+      let workload : Workload Op := [(available, availablePath d), (soldOut, soldOutPath d)]
+      let capacities := resources.filterMap fun r => (r.name, ·) <$> r.capacity price workload
+      let capacity := (capacities.map (·.2)).min?.getD 0
+      (capacity, Json.mkObj [("design", toJson d),
+        ("resourcesPerSecond", Json.mkObj (capacities.map fun (name, rate) => (name, toJson rate))),
+        ("capacityPerSecond", toJson capacity),
+        ("sustainedPerSecond", toJson (min applied capacity)),
+        ("targetPerSecond", toJson target),
+        ("meetsTarget", resources.all (·.sustains price workload target))])
+  IO.println <| toJson <| (rows.mergeSort (·.1 ≥ ·.1)).map (·.2)
 
 /-- Read observations as one line of JSON; print the items that violate `Safe`. -/
 def check : IO Unit := do
@@ -36,5 +99,6 @@ def check : IO Unit := do
     else some o.sku
 
 def main : List String → IO Unit
+  | ["predict"] => predict
   | ["check"] => check
   | _ => report

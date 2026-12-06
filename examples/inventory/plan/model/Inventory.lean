@@ -1,4 +1,5 @@
 import Planner.Core
+import Planner.Metric
 
 /-!
 The reserve path of an inventory service: `POST /items/{sku}/reserve` takes
@@ -27,6 +28,30 @@ inductive Design
   | writeBehind
   deriving DecidableEq, Repr
 
+/-- The operations worth pricing. Each is measured on the target hardware by
+the recipe of the same name in `../units.toml`. -/
+inductive Op
+  /-- Accepting, routing and answering one HTTP request. -/
+  | http
+  /-- `SELECT` of one item's stock. -/
+  | pgRead
+  /-- An `UPDATE` of one item's stock that commits, disk sync included. The
+  unconditional updates of the two naive designs are priced as this too. -/
+  | pgCommit
+  /-- An `UPDATE … WHERE stock >= q` that matches no row and commits nothing. -/
+  | pgRefused
+  /-- `GET` of the sold-out flag. -/
+  | redisGet
+  /-- `SET` of the sold-out flag. -/
+  | redisSet
+  /-- The script that checks and decrements the counter; it costs the same
+  whether or not it finds stock. -/
+  | redisScript
+  deriving DecidableEq, Repr
+
+def Op.all : List Op :=
+  [.http, .pgRead, .pgCommit, .pgRefused, .redisGet, .redisSet, .redisScript]
+
 /-- Where a request handler is in its design's sequence of operations. -/
 inductive Pc
   | start | saw (stock : Int) | unflagged | drained | replied | done
@@ -42,33 +67,32 @@ structure State where
   acked : Nat := 0
   pc : Nat → Pc := fun _ => .start
 
-/-- `UPDATE … WHERE stock >= q`: on success the handler goes to `next`. A
-refused update commits nothing, so it is priced as a read. -/
-def reserve (q : Nat) (next : Int → Pc) (s : State) : Pc × Cost × State :=
+/-- `UPDATE … WHERE stock >= q`: on success the handler goes to `next`. -/
+def reserve (q : Nat) (next : Int → Pc) (s : State) : Pc × Op × State :=
   if q ≤ s.stock then
-    (next (s.stock - q), { dbWrites := 1 }, { s with stock := s.stock - q, acked := s.acked + q })
-  else (.done, { dbReads := 1 }, s)
+    (next (s.stock - q), .pgCommit, { s with stock := s.stock - q, acked := s.acked + q })
+  else (.done, .pgRefused, s)
 
 /-- One atomic store operation of a handler reserving `q` units: where it goes
-next, what the operation costs, and its effect on the stores. -/
-def handler : Design → Nat → Pc → State → Option (Pc × Cost × State)
+next, which operation it performed, and its effect on the stores. -/
+def handler : Design → Nat → Pc → State → Option (Pc × Op × State)
   | .checkThenDecrement, q, .start, s | .readThenWrite, q, .start, s =>
-    some (if q ≤ s.stock then .saw s.stock else .done, { dbReads := 1 }, s)
+    some (if q ≤ s.stock then .saw s.stock else .done, .pgRead, s)
   | .checkThenDecrement, q, .saw _, s =>
-    some (.done, { dbWrites := 1 }, { s with stock := s.stock - q, acked := s.acked + q })
+    some (.done, .pgCommit, { s with stock := s.stock - q, acked := s.acked + q })
   | .readThenWrite, q, .saw stock, s =>
-    some (.done, { dbWrites := 1 }, { s with stock := stock - q, acked := s.acked + q })
+    some (.done, .pgCommit, { s with stock := stock - q, acked := s.acked + q })
   | .conditionalUpdate, q, .start, s => some (reserve q (fun _ => .done) s)
   | .soldOutFlag, _, .start, s =>
-    some (if s.flagged then .done else .unflagged, { cacheOps := 1 }, s)
+    some (if s.flagged then .done else .unflagged, .redisGet, s)
   | .soldOutFlag, q, .unflagged, s =>
     some (reserve q (fun left => if left = 0 then .drained else .done) s)
-  | .soldOutFlag, _, .drained, s => some (.done, { cacheOps := 1 }, { s with flagged := true })
+  | .soldOutFlag, _, .drained, s => some (.done, .redisSet, { s with flagged := true })
   | .writeBehind, q, .start, s =>
     some (if q ≤ s.counter then
-        (.replied, { cacheOps := 1 }, { s with counter := s.counter - q, acked := s.acked + q })
-      else (.done, { cacheOps := 1 }, s))
-  | .writeBehind, q, .replied, s => some (.done, { dbWrites := 1 }, { s with stock := s.stock - q })
+        (.replied, .redisScript, { s with counter := s.counter - q, acked := s.acked + q })
+      else (.done, .redisScript, s))
+  | .writeBehind, q, .replied, s => some (.done, .pgCommit, { s with stock := s.stock - q })
   | _, _, _, _ => none
 
 /-- An item stocked with `stock` units; action `i` lets request `i`, which
@@ -111,21 +135,29 @@ theorem handler_progress {d q pc s pc' c s'} (h : handler d q pc s = some (pc', 
   cases d <;> cases pc <;> simp [handler, reserve] at h <;>
     (try split at h) <;> obtain ⟨rfl, -, -⟩ := h <;> (try split) <;> simp [Pc.remaining]
 
-/-- Total cost of serving one request for one unit with no other in flight. -/
-def serve (d : Design) (s : State) : Nat → Cost × State
-  | 0 => ({}, s)
+/-- The store operations of one request for one unit, served with no other in
+flight. -/
+def serve (d : Design) (s : State) : Nat → Path Op × State
+  | 0 => ([], s)
   | fuel + 1 =>
     match handler d 1 (s.pc 0) s with
-    | none => ({}, s)
-    | some (pc, c, s') =>
+    | none => ([], s)
+    | some (pc, op, s') =>
       let (rest, final) := serve d { s' with pc := fun _ => pc } fuel
-      (c + rest, final)
+      (op :: rest, final)
 
-/-- Cost of a request that finds enough stock. -/
-def availableCost (d : Design) : Cost := (serve d { stock := 2, counter := 2 } 3).1
+/-- A request that finds enough stock and leaves some behind. -/
+def availablePath (d : Design) : Path Op := .http :: (serve d { stock := 2, counter := 2 } 3).1
 
-/-- Cost of a request for an item whose last unit an earlier request took. -/
-def soldOutCost (d : Design) : Cost :=
-  (serve d { (serve d { stock := 1, counter := 1 } 3).2 with pc := fun _ => .start } 3).1
+/-- A request for an item whose last unit an earlier request took. -/
+def soldOutPath (d : Design) : Path Op :=
+  .http :: (serve d { (serve d { stock := 1, counter := 1 } 3).2 with pc := fun _ => .start } 3).1
+
+/-- On any hardware, a request that finds stock costs the flagged design at
+least what it costs the plain one: the flag can only pay for itself on
+sold-out items. -/
+theorem available_conditionalUpdate_le_soldOutFlag (price : Prices Op) :
+    (availablePath .conditionalUpdate).time price ≤ (availablePath .soldOutFlag).time price :=
+  Path.time_le_of_sublist price (by decide)
 
 end Inventory

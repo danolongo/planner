@@ -1,30 +1,27 @@
 [{"proved": false,
+  "paths":
+  {"soldOut": ["http", "pgRead"], "available": ["http", "pgRead", "pgCommit"]},
   "design": "checkThenDecrement",
-  "counterexample": [0, 1, 0, 1],
-  "costs":
-  {"soldOut": {"dbWrites": 0, "dbReads": 1, "cacheOps": 0},
-   "available": {"dbWrites": 1, "dbReads": 1, "cacheOps": 0}}},
+  "counterexample": [0, 1, 0, 1]},
  {"proved": false,
+  "paths":
+  {"soldOut": ["http", "pgRead"], "available": ["http", "pgRead", "pgCommit"]},
   "design": "readThenWrite",
-  "counterexample": [0, 1, 0, 1],
-  "costs":
-  {"soldOut": {"dbWrites": 0, "dbReads": 1, "cacheOps": 0},
-   "available": {"dbWrites": 1, "dbReads": 1, "cacheOps": 0}}},
+  "counterexample": [0, 1, 0, 1]},
  {"proved": true,
+  "paths":
+  {"soldOut": ["http", "pgRefused"], "available": ["http", "pgCommit"]},
   "design": "conditionalUpdate",
-  "counterexample": null,
-  "costs":
-  {"soldOut": {"dbWrites": 0, "dbReads": 1, "cacheOps": 0},
-   "available": {"dbWrites": 1, "dbReads": 0, "cacheOps": 0}}},
+  "counterexample": null},
  {"proved": true,
+  "paths":
+  {"soldOut": ["http", "redisGet"],
+   "available": ["http", "redisGet", "pgCommit"]},
   "design": "soldOutFlag",
-  "counterexample": null,
-  "costs":
-  {"soldOut": {"dbWrites": 0, "dbReads": 0, "cacheOps": 1},
-   "available": {"dbWrites": 1, "dbReads": 0, "cacheOps": 1}}},
+  "counterexample": null},
  {"proved": false,
+  "paths":
+  {"soldOut": ["http", "redisScript"],
+   "available": ["http", "redisScript", "pgCommit"]},
   "design": "writeBehind",
-  "counterexample": [0],
-  "costs":
-  {"soldOut": {"dbWrites": 0, "dbReads": 0, "cacheOps": 1},
-   "available": {"dbWrites": 1, "dbReads": 0, "cacheOps": 1}}}]
+  "counterexample": [0]}]
