@@ -39,21 +39,19 @@ a given rate, under a workload of hits, misses and updates.
 Left out: the tail of the waiting time, which only the mean accounts for; the
 cores, which the backend and both stores share; reads that find another
 request's lease in the slot; and how the hit share itself depends on the
-design. Reads one line of JSON holding the probe's `prices` and the user's
-`requirements`. -/
+design. With the cores left out, no fact of the machine is used beyond its
+prices. Reads one line of JSON holding the probe's `prices`, the user's
+`requirements` and the target `machine`. -/
 def predict : IO Unit := do
   let input ← IO.ofExcept (Json.parse (← (← IO.getStdin).getLine))
   let rows ← IO.ofExcept do
     let prices ← input.getObjVal? "prices"
-    let requirements ← input.getObjVal? "requirements"
     let mean ← Prices.ofJson Work.all "mean" prices
     let p99 ← Prices.ofJson Work.all "p99" prices
-    let agreed table name factor :=
-      requirements.getObjVal? table >>= (·.getObjVal? name) >>= scaled factor
-    let target ← agreed "metric" "target" 1e9
-    let rate ← agreed "load" "rate" 1
-    let (hit, miss, update) :=
-      (← agreed "workload" "hit" 1000, ← agreed "workload" "miss" 1000, ← agreed "workload" "update" 1000)
+    let target ← need input ["requirements", "metric", "target"] 1e9
+    let rate ← need input ["requirements", "load", "rate"]
+    let share name := need input ["requirements", "workload", name] 1000
+    let (hit, miss, update) := (← share "hit", ← share "miss", ← share "update")
     pure <| verified.map fun d =>
       let workload : Workload Work := [(hit, hitPath d), (miss, missPath d), (update, updatePath d)]
       let waits := stores.mapM fun store =>

@@ -33,3 +33,5 @@ class Requirements(BaseModel):
     load: Load | None = None
     # Share of requests in each case the model prices, e.g. fresh and duplicate.
     workload: dict[str, PositiveFloat]
+    # Sizes and skew the model's resources depend on, e.g. rows and hot keys.
+    data: dict[str, PositiveFloat] = {}

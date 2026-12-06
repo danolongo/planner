@@ -27,21 +27,22 @@ def report : IO Unit :=
     ("paths", Json.mkObj [
       ("available", toJson (availablePath d)), ("soldOut", toJson (soldOutPath d))])]
 
-/-- What requests queue for, on the agreed deployment: a 4-core machine that
-the backend shares with both stores.
+/-- What requests queue for when the backend shares a machine of `cores`
+cores with both stores, and traffic falls on `hotItems` items.
 
 - `hotRows`: a committing `UPDATE` holds its item's row lock until the commit
-  is durable. Traffic is taken to fall equally on 4 hot items, which together
-  serve as 4 one-at-a-time locks.
-- `connections`: every Postgres statement holds one of the pool's 16
-  connections (four per core) for as long as it runs.
+  is durable. Traffic is taken to fall equally on the hot items, which
+  together serve as that many one-at-a-time locks.
+- `connections`: every Postgres statement holds one of the pool's connections
+  for as long as it runs. The designs size the pool at four per core.
 - `redis`: Redis executes commands on a single thread.
 - `cores`: every unit is charged to the cores for its whole duration. -/
-def resources : List (Resource Op) := [
-  { name := "hotRows", servers := 4, uses := (· == .pgCommit) },
-  { name := "connections", servers := 16, uses := ([.pgRead, .pgCommit, .pgRefused].contains ·) },
+def resources (cores hotItems : Nat) : List (Resource Op) := [
+  { name := "hotRows", servers := hotItems, uses := (· == .pgCommit) },
+  { name := "connections", servers := 4 * cores,
+    uses := ([.pgRead, .pgCommit, .pgRefused].contains ·) },
   { name := "redis", servers := 1, uses := ([.redisGet, .redisSet, .redisScript].contains ·) },
-  { name := "cores", servers := 4, uses := fun _ => true }]
+  { name := "cores", servers := cores, uses := fun _ => true }]
 
 /-- Rank the proven designs for the user's metric: the rate of reserves, some
 finding stock and some a sold-out item, sustained under a higher applied rate.
@@ -60,24 +61,24 @@ is busy. It leaves out:
 - the write-ahead log, which commits on different rows share: Postgres
   flushes several commits in one sync, and no rule here models batching;
 - load that falls unequally on the hot items, where the busiest row saturates
-  before the four together do;
+  before all of them together do;
 - the request that takes an item's last unit and sets the flag, too rare to
   be a case of the workload;
 - what happens above capacity: `sustainedPerSecond` assumes the excess
   waits or is shed without slowing the rest.
 
-Reads one line of JSON holding the probe's `prices` and the user's
-`requirements`. -/
+Reads one line of JSON holding the probe's `prices`, the user's
+`requirements` and the target `machine`, of which it needs the `cores`. -/
 def predict : IO Unit := do
   let input ← IO.ofExcept (Json.parse (← (← IO.getStdin).getLine))
   let rows ← IO.ofExcept do
     let price ← input.getObjVal? "prices" >>= Prices.ofJson Op.all "mean"
-    let requirements ← input.getObjVal? "requirements"
-    let number factor table name :=
-      requirements.getObjVal? table >>= (·.getObjVal? name) >>= scaled factor
-    let (target, applied) := (← number 1 "metric" "target", ← number 1 "load" "rate")
-    let (available, soldOut) :=
-      (← number 1000 "workload" "available", ← number 1000 "workload" "soldOut")
+    let target ← need input ["requirements", "metric", "target"]
+    let applied ← need input ["requirements", "load", "rate"]
+    let available ← need input ["requirements", "workload", "available"] 1000
+    let soldOut ← need input ["requirements", "workload", "soldOut"] 1000
+    let resources :=
+      resources (← need input ["machine", "cores"]) (← need input ["requirements", "data", "hot_items"])
     pure <| verified.map fun d =>
       let workload : Workload Op := [(available, availablePath d), (soldOut, soldOutPath d)]
       let capacities := resources.filterMap fun r => (r.name, ·) <$> r.capacity price workload

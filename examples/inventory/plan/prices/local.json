@@ -1,14 +1,10 @@
 {
+  "machine": "local",
   "fingerprint": {
-    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
-    "logical_cores": 4,
-    "physical_cores": 4,
+    "cores": 4,
     "memory_bytes": 16868786176,
-    "virtualized": true,
-    "vendor": null,
-    "instance_type": null,
-    "cpu_limit": null,
-    "memory_limit": null
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "virtualized": true
   },
   "steal_percent": 0.4,
   "prices": {

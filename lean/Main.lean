@@ -31,12 +31,11 @@ def predict : IO Unit := do
   let input ← IO.ofExcept (Json.parse (← (← IO.getStdin).getLine))
   let rows ← IO.ofExcept do
     let prices ← input.getObjVal? "prices"
-    let requirements ← input.getObjVal? "requirements"
     let mean ← Prices.ofJson Op.all "mean" prices
     let p99 ← Prices.ofJson Op.all "p99" prices
-    let share name := requirements.getObjVal? "workload" >>= (·.getObjVal? name) >>= scaled 1000
-    let target ← requirements.getObjVal? "metric" >>= (·.getObjVal? "target") >>= scaled 1e9
-    let (fresh, duplicate) := (← share "fresh", ← share "duplicate")
+    let target ← need input ["requirements", "metric", "target"] 1e9
+    let fresh ← need input ["requirements", "workload", "fresh"] 1000
+    let duplicate ← need input ["requirements", "workload", "duplicate"] 1000
     pure <| verified.map fun d =>
       let workload : Workload Op := [(fresh, freshPath d), (duplicate, duplicatePath d)]
       (workload.worst p99, workload.mean mean, target, d)
