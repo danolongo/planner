@@ -2,11 +2,11 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, PositiveFloat, PositiveInt
+from pydantic import BaseModel, ConfigDict, PositiveFloat, PositiveInt
 
 
 class Metric(BaseModel):
-    """What the user asked the backend to be best at."""
+    """What the user asked the system to be best at."""
 
     objective: Literal["latency", "throughput"]
     percentile: Literal["mean", "p50", "p99"] = "mean"
@@ -22,14 +22,16 @@ class Metric(BaseModel):
 
 
 class Load(BaseModel):
-    """The load the stress test applies while measuring the metric."""
+    """The load the stress test applies while measuring the metric. A plan adds
+    whatever else shapes its load, such as `connections`."""
 
+    model_config = ConfigDict(extra="allow")
     rate: PositiveInt
     seconds: PositiveInt
 
 
 class Scenario(BaseModel):
-    """One load the backend must hold its metric under."""
+    """One load the system must hold its metric under."""
 
     metric: Metric
     load: Load | None = None

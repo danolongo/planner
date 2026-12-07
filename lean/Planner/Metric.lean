@@ -96,4 +96,45 @@ def queued (r : Resource υ) (price : Prices υ) (w : Workload υ) (rate : Nat) 
   if busy < room then some (demand * room / (room - busy)) else none
 
 end Resource
+
+/-- A server that takes everything waiting as one batch: a log that syncs once
+for all pending writes, a flusher, a pipeline. A batch costs `once`, plus
+`each` for every request in it. -/
+structure Batch (υ : Type) where
+  name : String
+  once : Path υ
+  each : Path υ
+
+namespace Batch
+
+/-- Requests per batch at `rate` requests per second, in the steady state where
+one batch follows another without pause: those that arrive during a batch form
+the next, so `size = rate × (once + size × each)`. Never less than one. `none`
+when the per-request work alone outruns the server, which no batching cures. -/
+def size (b : Batch υ) (price : Prices υ) (rate : Nat) : Option Nat :=
+  let each := rate * b.each.time price
+  if each < 1000000000 then
+    let room := 1000000000 - each
+    some (max 1 ((rate * b.once.time price + room - 1) / room))
+  else none
+
+/-- Time to serve one batch at `rate`. -/
+def service (b : Batch υ) (price : Prices υ) (rate : Nat) : Option Nat :=
+  (b.size price rate).map fun size => b.once.time price + size * b.each.time price
+
+/-- Mean time of a request through the batch server: on average half of the
+batch in flight when it arrives, then its own. Assumes arrivals spread evenly
+in time; pessimistic at low rates, where the server is often idle and a
+request waits for no one. -/
+def mean (b : Batch υ) (price : Prices υ) (rate : Nat) : Option Nat :=
+  (b.service price rate).map (· * 3 / 2)
+
+/-- The slowest a request passes when no batch is slower than `service`: it
+just misses one batch and waits for all of it, then for its own. With
+percentile prices this estimates the tail, on the same terms as
+`Workload.worst`. -/
+def worst (b : Batch υ) (price : Prices υ) (rate : Nat) : Option Nat :=
+  (b.service price rate).map (· * 2)
+
+end Batch
 end Planner

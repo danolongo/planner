@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -31,21 +32,24 @@ def seal(*paths: Path) -> str:
     return digest.hexdigest()
 
 
-def _tests(junit: Path):
+def _tests(junit: Path, hidden: list[str]):
+    """Verdicts from a junit report. `hidden` names the suite's files whose tests
+    the builder must not be able to read back from a failure."""
+    modules = tuple(name.removesuffix(".py").replace("/", ".") for name in hidden)
     for case in ElementTree.parse(junit).iter("testcase"):
         problem = next((child for child in case if child.tag in ("failure", "error")), None)
-        stress = "stress" in case.get("classname")
+        secret = (case.get("classname") + ".").startswith(tuple(module + "." for module in modules))
         yield {
             "test": f"{case.get('classname')}::{case.get('name')}",
             "passed": problem is None,
-            # Stress scenarios stay hidden from the builder: it gets the verdict, not the trace.
-            "detail": None if problem is None else problem.get("message") if stress else problem.text,
+            # Hidden scenarios stay hidden from the builder: it gets the verdict, not the trace.
+            "detail": None if problem is None else problem.get("message") if secret else problem.text,
             "measured": {p.get("name"): float(p.get("value")) for p in case.iter("property")},
         }
 
 
 def run(sealed: str, suite: Path, build: Path, *also_sealed: Path) -> dict:
-    """Test a snapshot of the backend source in `build` against the sealed `suite`."""
+    """Test a snapshot of the source in `build` against the sealed `suite`."""
     if seal(suite, *also_sealed) != sealed:
         raise PermissionError("the suite no longer matches its seal")
     with tempfile.TemporaryDirectory() as tmp:
@@ -57,7 +61,8 @@ def run(sealed: str, suite: Path, build: Path, *also_sealed: Path) -> dict:
             cwd=tmp, capture_output=True,
             env=os.environ | {"PLANNER_BUILD": str(snapshot), "PYTHONDONTWRITEBYTECODE": "1"},
         )
-        tests = list(_tests(junit))
+        hidden = tomllib.loads((suite / "suite.toml").read_text())["hidden"]
+        tests = list(_tests(junit, hidden))
     return {
         "sealed": sealed,
         "fingerprint": fingerprint(),
