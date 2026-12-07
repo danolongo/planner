@@ -55,14 +55,16 @@ def run(sealed: str, suite: Path, build: Path, *also_sealed: Path) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         snapshot = shutil.copytree(build, Path(tmp, "build"))
         junit = Path(tmp, "junit.xml")
+        contract = tomllib.loads((suite / "suite.toml").read_text())
+        # A suite names the packages its own fixtures import; the plugin ships none of them.
+        packages = [arg for package in contract.get("requires", []) for arg in ("--with", package)]
         subprocess.run(
-            [sys.executable, "-m", "pytest", str(suite.resolve()), f"--rootdir={suite.resolve()}",
+            ["uv", "run", "--project", str(Path(__file__).parents[1]), *packages, "python", "-m", "pytest", str(suite.resolve()), f"--rootdir={suite.resolve()}",
              "-p", "planner.fixtures", "-p", "no:cacheprovider", f"--junitxml={junit}"],
             cwd=tmp, capture_output=True,
             env=os.environ | {"PLANNER_BUILD": str(snapshot), "PYTHONDONTWRITEBYTECODE": "1"},
         )
-        hidden = tomllib.loads((suite / "suite.toml").read_text())["hidden"]
-        tests = list(_tests(junit, hidden))
+        tests = list(_tests(junit, contract["hidden"]))
     return {
         "sealed": sealed,
         "fingerprint": fingerprint(),

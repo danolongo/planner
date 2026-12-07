@@ -297,6 +297,23 @@ and the plugin showed it. From the planner and the test author:
 12. **The suite was never run against a working store** before it was
     sealed; only its plumbing was checked. It happened to be right.
 
+### What was changed afterwards
+
+- Points 2, 7, 10 and 11: the fixtures that named HTTP, Postgres and Redis
+  were removed, not generalised. A suite brings its own way to start, load
+  and break the system; the plugin keeps the rules a load measurement must
+  follow. `suite.toml` lists its hidden files, and a load may declare
+  `connections` or whatever else shapes it.
+- Point 3: `Metric.lean` has `Batch`, for work done once for everything
+  waiting.
+- Points 4 and 6: pricing may send the plan back to phase 2, a design is
+  never proven by resemblance to another, and a fault acts on everything the
+  medium holds, including what a reused slot held before.
+- Point 1 is not fixed and is now said aloud: before sealing, the contract
+  lists for each fault whether the suite produces it or only the proof
+  covers it, and which refuted designs the suite would pass.
+- Points 5, 8, 9 and 12 are open.
+
 ## What this does not show
 
 - **It is one example**, built once per arm. A second run could reverse the

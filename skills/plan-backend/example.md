@@ -455,15 +455,123 @@ func main() {
 ## `plan/suite/suite.toml`
 
 ```toml
-# How the runner builds and starts a submitted backend. The backend must listen
-# on $PORT, use the Postgres database at $DATABASE_URL, and keep its orders in a
-# table `orders` with a column `idempotency_key`.
+# How a submitted backend is built and started. It must listen on $PORT,
+# answer GET /health once it is ready, use the Postgres database at
+# $DATABASE_URL and the Redis at $REDIS_URL, and keep its orders in a table
+# `orders` with a column `idempotency_key`.
 build = ["go", "build", "-o", "server", "."]
 start = ["./server"]
-health = "/health"
 
 # Checks observations against the invariant proven in the Lean model.
 oracle = ["lake", "-d", "../model", "exe", "model", "check"]
+
+# The builder gets the verdict of these, never their text or their traces.
+hidden = ["test_stress.py"]
+
+# What `conftest.py` and the tests import beyond pytest and Hypothesis.
+requires = ["httpx", "psycopg[binary]"]
+```
+
+## `plan/suite/conftest.py`
+
+The plugin gives a suite `suite`, `requirements`, `build` and `oracle`.
+Everything that knows this is an HTTP service in front of Postgres is here.
+It needs `$POSTGRES` and `$REDIS`, the URIs the recipes also use.
+
+```python
+import base64
+import itertools
+import json
+import os
+import secrets
+import socket
+import subprocess
+import time
+
+import httpx
+import psycopg
+import pytest
+from psycopg.conninfo import make_conninfo
+
+
+@pytest.fixture(scope="session")
+def database():
+    """A connection to a fresh database that lives for this run only."""
+    admin, name = os.environ["POSTGRES"], f"planner_{secrets.token_hex(4)}"
+    with psycopg.connect(admin, autocommit=True) as server:
+        server.execute(f"CREATE DATABASE {name}")
+        with psycopg.connect(make_conninfo(admin, dbname=name), autocommit=True) as connection:
+            yield connection
+        server.execute(f"DROP DATABASE {name} WITH (FORCE)")
+
+
+class Backend:
+    def __init__(self, command, build, database_url):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        self.url = f"http://127.0.0.1:{port}"
+        env = os.environ | {"PORT": str(port), "DATABASE_URL": database_url,
+                            "REDIS_URL": os.environ["REDIS"]}
+        self._start = lambda: subprocess.Popen(command, cwd=build, env=env)
+        self.start()
+
+    def start(self):
+        self.process = self._start()
+        for _ in range(100):
+            try:
+                if httpx.get(self.url + "/health").is_success:
+                    return
+            except httpx.TransportError:
+                time.sleep(0.1)
+        raise RuntimeError("the backend did not become healthy within 10 seconds")
+
+    def restart(self):
+        """Crash the backend with SIGKILL and bring it back."""
+        self.process.kill()
+        self.process.wait()
+        self.start()
+
+
+@pytest.fixture(scope="session")
+def backend(suite, build, database):
+    url = make_conninfo(os.environ["POSTGRES"], dbname=database.info.dbname)
+    backend = Backend(suite["start"], build, url)
+    yield backend
+    backend.process.kill()
+
+
+@pytest.fixture
+def attack(backend, tmp_path):
+    """Send each `(method, path, body)` once at a constant `rate` per second with
+    vegeta, which is open-loop, optionally calling `during` meanwhile. Returns
+    the per-request results and vegeta's report. Pushed past what it can
+    sustain vegeta sends fewer requests than it was given, so compare with the
+    results, never with a count."""
+    runs = itertools.count()
+
+    def attack(targets, rate, during=None):
+        targets_file, output = (tmp_path / f"{kind}{next(runs)}" for kind in ("targets", "results"))
+        targets_file.write_text("".join(
+            json.dumps({"method": method, "url": backend.url + path,
+                        "body": base64.b64encode(body).decode(),
+                        "header": {"Content-Type": ["application/json"]}}) + "\n"
+            for method, path, body in targets))
+        vegeta = subprocess.Popen(
+            ["vegeta", "attack", "-format=json", f"-targets={targets_file}", f"-output={output}",
+             f"-rate={rate}", f"-duration={len(targets) / rate}s", "-redirects=-1"])
+        if during:
+            during()
+        vegeta.wait()
+
+        def read(*command):
+            return subprocess.run(["vegeta", *command, str(output)],
+                                  check=True, capture_output=True, text=True).stdout
+
+        results = [json.loads(line) for line in read("encode", "-to=json").splitlines()]
+        return results, json.loads(read("report", "-type=json"))
+
+    return attack
 ```
 
 ## `plan/suite/test_functional.py`
@@ -539,8 +647,16 @@ def test_meets_the_metric_under_the_agreed_load(backend, attack, requirements, r
     assert requirements.metric.met_by(measured), measured
 ```
 
-Two things other suites needed that this one does not:
+Things other suites needed that this one does not:
 
+- A system that is not an HTTP service has no ready load tool. One suite, for
+  a storage engine over a binary protocol, wrote its generator as a small
+  native program in `plan/suite/load/`, built by a fixture, with the answer
+  checking inside it; and measured it first against the plan's `noop` server
+  to learn its floor.
+- A load that is more than a rate and a duration declares the rest in
+  `[load]`, as `connections = 128`, and the suite reads it from
+  `requirements.load`.
 - Where the right answer to a request is a refusal, such as a 409 for a
   sold-out item, count correct answers yourself; the load generator's own
   throughput figure counts only 2xx.

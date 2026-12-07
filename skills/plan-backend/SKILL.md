@@ -27,15 +27,17 @@ Interrogate the user until nothing below is vague. Ask one question at a time,
 give your recommended answer with each, and challenge answers that are
 convenient rather than true ("it never fails", "as fast as possible").
 
-- **Operations**: each endpoint, its inputs, and what it promises.
+- **Operations**: each operation, over whatever protocol it arrives by, its
+  inputs, and what it promises.
 - **Invariants**: what must never happen, in plain words, including under
   retries, concurrent requests and crashes. Where one names a time, such as a
   lease or how stale a read may be, it goes in a `[bounds]` table of the
   requirements.
 - **Faults**: what the system must survive, one at a time: the process killed
-  at any instant, an answer lost after the work was done so that the client
-  retries, a store that is not durable being emptied, a store restarting, a
-  clock stepping. For each, either it must be survived or the user says it
+  at any instant, the machine losing power so that what was written but not
+  yet made durable is gone or half there, an answer lost after the work was
+  done so that the client retries, a store that is not durable being emptied,
+  a store restarting, a clock stepping. For each, either it must be survived or the user says it
   is out of scope; write both lists down.
 - **What must eventually happen**: promises such as "a job is handed out
   again after its lease" or "a refused client is let through later". The
@@ -58,7 +60,7 @@ convenient rather than true ("it never fails", "as fast as possible").
   user now that the plan will order the designs but not predict their figures.
 - **Data**: how large it will be and how unevenly requests fall on it, such
   as the number of hot keys. These go in a `[data]` table of the requirements.
-- **Stack**: language and stores.
+- **Stack**: the language, and the stores if it uses any.
 - **What can be measured**: where the stores to measure against are and how to
   reach them, and which operations the user expects to dominate or to
   contend. Settle this now so that pricing does not
@@ -123,7 +125,10 @@ handler steps; add to it everything else that can happen between two steps:
 - every fault the user said must be survived, as an action that may fire at
   any point: a crash loses whatever lives only in the process, an emptied
   store loses what it held, a lost answer leaves the work done and enables the
-  client's retry;
+  client's retry. A fault acts on everything the medium holds, not only on
+  what the design last put there: where a design reuses space, a slot or a
+  name, what was there before is still there after the fault, and the state
+  must carry it;
 - every piece of background work, such as a flusher or a refresher, as steps
   of its own that interleave with requests;
 - the passing of a time bound, as an action that may fire whenever the
@@ -148,6 +153,11 @@ Rules:
 - Where one design's path is contained in another's, prove it with
   `Path.time_le_of_sublist`: that ranking holds on any hardware.
 
+Every design is modelled with what sets it apart. Never record a design as
+proven because it "behaves as" another that is: if the two differed in
+nothing the model can see, the model is missing the state in which they
+differ, and that state is where the new design can fail.
+
 Save the output as `plan/designs.json`, then explain it to the user in plain
 language: each invariant, each refuted design told as the story of its
 counterexample, and what was proven about the rest. Do not lead with Lean
@@ -167,6 +177,7 @@ metric, and say in its doc comment why they apply:
 | Whether a rate can be sustained | `Resource.sustains` for every resource requests queue for |
 | The highest sustainable rate | the smallest `Resource.capacity` |
 | Latency at a given rate, when a resource runs hot | add `Resource.queued` for that resource |
+| Work done once for everything waiting, such as one sync for many writes | `Batch.mean` or `Batch.worst` at the rate of the requests that share it |
 
 A resource is anything with a fixed number of servers: a connection pool, the
 cores, a lock on a hot row. If the system has behaviour none of the rules
@@ -198,6 +209,13 @@ median. Point out any unit whose `spread` is above 1.5 and steal above a few
 percent: both mean the machine was not quiet, and a ranking that depends on
 such a unit is not settled. Measure again rather than rank on it.
 
+**If measuring suggests a design, go back.** Prices often show something no
+one modelled: a unit that costs several times what was expected, or a
+cheaper way to do the same work. A design that comes out of that is a new
+design. Return to phase 2 with it: model what sets it apart, prove or refute
+it, add it to `plan/designs.json`, tell the user its story, and only then
+price and rank it with the others. Nothing is ranked that was not modelled.
+
 **Rank for the target.** Name the machine to predict for and the prices to use:
 
 ```sh
@@ -224,14 +242,30 @@ within a tenth of each other, say so and let the user choose.
 ## 4. Freeze the tests
 
 Spawn the `planner:test-author` agent to write the suite in `plan/suite/`. Give
-it `plan/contract.md`, the requirements and the model's `check` contract. It
-must not be given, and must not write, any backend code.
+it `plan/contract.md`, the requirements, the model's `check` contract, and
+`plan/units.toml` with its recipes, whose tools for starting and loading
+this kind of system it may reuse. It must not be given, and must not write,
+any backend code.
+
+The plugin gives a suite only what names no technology: its requirements,
+the built snapshot and the oracle. How to start the system, load it, kill it
+and look at what it stored is the suite's own, written for this plan.
 
 Review the suite yourself before the user sees it, against
 `plan/contract.md`: every assertion must follow from an invariant the model
 proves, an answer the contract defines, or a promise listed there as tested.
 A suite that asserts more than was agreed fails a correct backend, and the
-builder cannot see why. Then review it with the user and seal it together
+builder cannot see why.
+
+Then write in `plan/contract.md`, for every agreed fault, which of two things
+holds: the suite produces it, or it cannot be produced here and only the
+proof covers it. A fault such as power loss usually cannot be produced by a
+suite written before the code. For those, list the refuted designs the
+suite would nevertheless pass, and say plainly that nothing but the builder
+following the contract ties the code to the proof. The user must hear this
+before sealing, not after.
+
+Review the suite and that list with the user and seal the suite together
 with the model:
 
 ```sh
@@ -244,9 +278,10 @@ agreed to. From here on nothing under `plan/` changes.
 ## 5. Build
 
 Spawn the `planner:builder` agent with the winning design, `plan/contract.md`,
-the contract in `plan/suite/suite.toml`, the seal, and this command, which
-needs `PLANNER_POSTGRES` set to an admin connection URI and, if the backend
-uses Redis, `PLANNER_REDIS`:
+the contract in `plan/suite/suite.toml`, the seal, and this command. The
+suite reaches stores and scratch space through the environment variables
+`plan/contract.md` names; set them, and keep its temporary directory
+(`TMPDIR`) on the storage the prices were measured on:
 
 ```sh
 PLANNER planner.runner run SEAL backend plan/suite plan/model

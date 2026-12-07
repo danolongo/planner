@@ -13,8 +13,9 @@ The winner is then built against a sealed stress-test suite.
 /planner:plan-backend an order service that never double-charges
 ```
 
-The skill needs Lean 4.36, `uv`, `vegeta`, `pgbench` and `redis-benchmark` on
-the machine, plus a scratch Postgres and Redis to measure and test against.
+The skill needs Lean 4.36 and `uv` on the machine, plus whatever the plan at
+hand measures with and against: for the worked example, `vegeta`, `pgbench`
+and a scratch Postgres.
 To try it from a checkout, start Claude Code with `claude --plugin-dir .`.
 
 ## What is in the repo
@@ -32,7 +33,7 @@ To try it from a checkout, start Claude Code with `claude --plugin-dir .`.
 | `planner/probe.py` | Runs a plan's measurement recipes and records the machine they ran on; knows no technology |
 | `planner/rank.py` | Hands prices, requirements and the target machine's facts to the Lean model, which does the ranking |
 | `planner/runner.py` | Seals a test suite and runs it against a submitted backend |
-| `planner/fixtures.py` | What every sealed suite gets: the backend, its database, load generation, the Lean oracle |
+| `planner/fixtures.py` | What every sealed suite gets: its requirements, the built snapshot, the Lean oracle. Starting, loading and breaking the system is the suite's own |
 | `planner/server.py` | MCP server through which a backend can be submitted from another machine |
 | `docs/examples/` | The backends planned and measured while developing the skill, and what they showed |
 | `docs/benchmark/` | Five backends, then a storage engine, built one-shot, with a plan, and with the skill, and how they compared |

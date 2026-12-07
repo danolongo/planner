@@ -162,8 +162,9 @@ In the skill:
 
 In the stress side, deferred by decision:
 
-9. Fixtures and suites that name no technology; the fixtures still assume
-   Postgres.
+9. ~~Fixtures and suites that name no technology.~~ Done after the
+   storage-engine benchmark: the fixtures give a suite its requirements, the
+   built snapshot and the oracle, and nothing else.
 10. Crashes injected at named points, a clean cache per run, and a settle
     time between runs.
 11. Network faults, and a runner on a separate machine so that the seal is
