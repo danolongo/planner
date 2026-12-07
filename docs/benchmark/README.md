@@ -14,7 +14,10 @@ considered and refuted, with the trace that breaks each one.
 
 A second, harder example, with a user who had to be asked, is in
 [storage-engine.md](storage-engine.md). There the one-shot build falls behind
-and the skill and plan mode stay close.
+and the skill and plan mode stay close. A third, a matching engine built
+after the plugin and the experiment were fixed, is in
+[matching-engine.md](matching-engine.md). There the skill's engine is the
+only one that meets what the user wanted.
 
 The rest of this document says how the comparison was made, what was
 measured, and how far the conclusion can be trusted. Its limits are real and

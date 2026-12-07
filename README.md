@@ -36,7 +36,7 @@ To try it from a checkout, start Claude Code with `claude --plugin-dir .`.
 | `planner/fixtures.py` | What every sealed suite gets: its requirements, the built snapshot, the Lean oracle. Starting, loading and breaking the system is the suite's own |
 | `planner/server.py` | MCP server through which a backend can be submitted from another machine |
 | `docs/examples/` | The backends planned and measured while developing the skill, and what they showed |
-| `docs/benchmark/` | Five backends, then a storage engine, built one-shot, with a plan, and with the skill, and how they compared |
+| `docs/benchmark/` | Five backends, then a storage engine and a matching engine, built one-shot, with a plan, and with the skill, and how they compared |
 
 The repository holds the skill and the tools it calls, and no example code.
 Three backends were built with it; their designs, results and findings are
