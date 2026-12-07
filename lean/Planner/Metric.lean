@@ -47,7 +47,10 @@ def mean (price : Prices υ) (w : Workload υ) : Nat :=
   (w.map fun (share, path) => share * path.time price).sum / (w.map (·.1)).sum
 
 /-- Time of the slowest case. No percentile of the workload exceeds the same
-percentile of its slowest case, so with percentile prices this bounds the tail. -/
+percentile of its slowest case, so with percentile prices this bounds the tail
+of the work itself. It is not a bound on what a client sees: waiting for a
+resource, contention between requests and stalls of the machine come on top,
+and measured tails have been 1.2 to 2.4 times above it. -/
 def worst (price : Prices υ) (w : Workload υ) : Nat :=
   (w.map (·.2.time price)).foldr max 0
 

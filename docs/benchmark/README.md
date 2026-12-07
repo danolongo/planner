@@ -275,40 +275,43 @@ Whatever it did for the product, running the skill five times on unfamiliar
 problems exposed its gaps. The planners, test authors and builders reported
 these, and the evaluation confirmed several:
 
+Most of these were changed after the benchmark; each item says what was
+done. The results above are of the skill as it was before.
+
 1. **The load fixture can send fewer requests than it is given.**
    `planner/fixtures.py` computes vegeta's duration from the number of
    targets, and vegeta sometimes stops one short. A sealed suite that asserts
    a count then fails a correct backend, as the ledger's did. The builder
-   cannot see why, and can only resubmit.
+   cannot see why, and can only resubmit. *Fixed: the fixture sends the dropped requests, and the test author is told never to assert a count.*
 2. **The load fixture follows redirects.** The shortener's sealed suite had
    to point every link at the backend's own `/health`, so its metric measured
-   two round trips. The fixture also has no way to reset or empty Redis.
+   two round trips. The fixture also has no way to reset or empty Redis. *Fixed: redirects are answers, and a `redis` fixture runs commands against the store.*
 3. **The core has no notion of time, background work or liveness.** Leases,
    a flusher that runs every second, "at most a second stale" and "at least
    90% of the limit is granted" all had to be recast as safety properties
    over hand-made steps, or left as written assumptions. All five planners
-   reported this.
+   reported this. *Changed in the skill, not the core: faults, background work and the passing of a time bound are modelled as actions; promises about what eventually happens are recorded as unproven and tested.*
 4. **Crashes and an emptied Redis are modelled by hand each time.** There is
    no guidance for what fault actions a model should include, and the fault
    that mattered in the shortener (a commit whose answer is lost) was simply
-   not in the model.
+   not in the model. *Changed: the grill now settles a list of faults, lost answers among them, and the plan records which of them the model contains.*
 5. **A design's units must be priced even when the design is refuted.**
    `Prices.ofJson` wants every unit any candidate names, so the probe
-   measures things only a refuted design uses.
+   measures things only a refuted design uses. *Changed: the skill says to hand it, and price, only the proven designs' units.*
 6. **One probe run is not enough.** The leaderboard was priced twice and one
-   unit moved fivefold. Rankings rest on a single sample of a noisy machine.
+   unit moved fivefold. Rankings rest on a single sample of a noisy machine. *Fixed: the probe runs each recipe three times, prices the median and reports the spread.*
 7. **The rule called a p99 bound is not one**, as above, and the skill's own
-   table still names it as the percentile rule.
+   table still names it as the percentile rule. *Changed: the rule and the skill now call it an estimate of the tail without waiting, and say how far measurements have run above it.*
 8. **There is no place in a plan for the contract, the schema, a freshness
    requirement or a second workload.** Planners invented files and sections
-   for each. The queue has two loads; `requirements.toml` holds one.
+   for each. The queue has two loads; `requirements.toml` holds one. *Fixed: `plan/contract.md` holds the operations, faults, promises and decisions; requirements take `[bounds]` and `[scenarios]`.*
 9. **A sealed suite can assert more than the model proves.** The queue's
    suite asserted a liveness property the model's assumptions disclaim, and
    failed a correct backend on it. Nothing checks a suite against the model's
-   stated limits.
+   stated limits. *Changed: the test author may assert only what the contract lists, the suite is reviewed against it before sealing, and a builder who finds no cause must stop instead of resubmitting.*
 10. **The seal covers cache directories** a test author's own checks leave in
     the suite, and the sealed model names the core by an absolute path, so a
-    plan is tied to the machine it was made on.
+    plan is tied to the machine it was made on. *Fixed: the seal skips interpreter caches, and the model reaches the core through a link.*
 
 ## What this does not show
 

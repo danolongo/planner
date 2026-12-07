@@ -23,6 +23,12 @@ why it is safe, rather than by reacting to failures one at a time. When a
 stress test fails you are told that it failed, not how; reason from the design
 about which interleaving or crash point you have not handled.
 
+`plan/contract.md` is what was agreed: the operations, the faults to survive
+and the decisions already made. Where it is silent, choose the simplest
+behaviour and report the choice. Do not resubmit unchanged code in the hope
+of a different verdict: if a test fails and you can find no cause in the
+backend, stop and report it, because the suite may be wrong.
+
 Code rules, which are strict:
 
 - Write the language the way it is meant to be written. Follow its idioms and

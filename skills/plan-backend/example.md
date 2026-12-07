@@ -31,7 +31,42 @@ duplicate = 0.1
 ```
 
 A model that depends on the data reads it from a `[data]` table, for example
-`hot_items = 4`.
+`hot_items = 4`. A time an invariant names goes in `[bounds]`, for example
+`lease = 10`, and a second load with its own target in a table such as
+`[scenarios.batch]` holding its own `metric`, `load` and `workload`.
+
+## `plan/contract.md`
+
+```markdown
+# Order service: what was agreed
+
+## Operations
+- `PUT /orders/{key}` with `{"item": string}`.
+  - A success answer carrying the order's `id`: every request for a key gets
+    the same `id`, the first and each retry alike.
+  - 400: the body is not an object with an `item`.
+
+## Invariants
+1. A key has at most one order, however many requests carry it.
+2. Every answer for a key shows the same order.
+3. An order that was answered is stored.
+
+## Faults
+Must be survived: the server killed at any instant; an answer lost after the
+order was stored, so that the client retries; Redis emptied.
+Out of scope: Postgres restarting or losing data.
+In the model: all three that must be survived.
+
+## Promises the proof does not cover
+None: every request is answered in one step.
+
+## Decisions
+- "What should a retry with a different body get?" The first order again.
+  The user chose this over a refusal because their clients retry blindly.
+
+## Measuring
+The recipes read `POSTGRES` and `REDIS`.
+```
 
 ## `plan/machines.toml`
 
@@ -49,13 +84,16 @@ memory_bytes = 4294967296
 
 ## `plan/model/lakefile.toml`
 
+The core is reached through a link made with
+`ln -sfn "${CLAUDE_PLUGIN_ROOT}/lean" plan/model/.planner`.
+
 ```toml
 name = "model"
 defaultTargets = ["model"]
 
 [[require]]
 name = "planner"
-path = "${CLAUDE_PLUGIN_ROOT}/lean"
+path = ".planner"
 
 [[lean_lib]]
 name = "OrderService"
