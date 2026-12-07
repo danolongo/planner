@@ -12,6 +12,10 @@ and about thirty times the wall-clock time, and what it bought was not a
 better system but a record of why the system is right: the designs that were
 considered and refuted, with the trace that breaks each one.
 
+A second, harder example, with a user who had to be asked, is in
+[storage-engine.md](storage-engine.md). There the one-shot build falls behind
+and the skill and plan mode stay close.
+
 The rest of this document says how the comparison was made, what was
 measured, and how far the conclusion can be trusted. Its limits are real and
 are listed in [What this does not show](#what-this-does-not-show).
