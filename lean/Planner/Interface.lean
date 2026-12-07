@@ -1,10 +1,17 @@
 import Lean.Data.Json
+import Planner.Core
 import Planner.Metric
 
 /-! Reading what a model is handed: the probe's prices, the user's
 requirements and the facts of the machine to predict for. -/
 namespace Planner
 open Lean
+
+instance {α : Type} [ToJson α] : ToJson (System.Verdict α) where
+  toJson
+    | .proven => Json.mkObj [("verdict", "proven")]
+    | .refuted trace => Json.mkObj [("verdict", "refuted"), ("counterexample", toJson trace)]
+    | .unsettled searched => Json.mkObj [("verdict", "unsettled"), ("searched", searched)]
 
 /-- A JSON number scaled to a natural: seconds to nanoseconds, shares to weights. -/
 def scaled (factor : Float) (json : Json) : Except String Nat :=

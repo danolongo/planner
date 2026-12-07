@@ -45,6 +45,8 @@ A model that depends on the data reads it from a `[data]` table, for example
   - A success answer carrying the order's `id`: every request for a key gets
     the same `id`, the first and each retry alike.
   - 400: the body is not an object with an `item`.
+  - Accepted: `key` of 1 to 64 characters from `[A-Za-z0-9_-]`; `item` a
+    string of 1 to 200 bytes. Anything else is a 400 and changes nothing.
 
 ## Invariants
 1. A key has at most one order, however many requests carry it.
@@ -295,8 +297,7 @@ def report : IO Unit :=
   let designs := [Design.checkThenInsert, .upsert, .cacheFirst, .cacheArbiter]
   IO.println <| toJson <| designs.map fun d => Json.mkObj [
     ("design", toJson d),
-    ("proved", decide (d ∈ verified)),
-    ("counterexample", toJson <| (system d).refute [0, 1] (decide <| Safe ·) 6),
+    ("verdict", toJson <| (system d).verdict (decide (d ∈ verified)) [0, 1] (decide <| Safe ·) 6),
     ("paths", Json.mkObj [
       ("fresh", toJson (freshPath d)), ("duplicate", toJson (duplicatePath d))])]
 
@@ -654,6 +655,8 @@ Things other suites needed that this one does not:
   native program in `plan/suite/load/`, built by a fixture, with the answer
   checking inside it; and measured it first against the plan's `noop` server
   to learn its floor.
+- Whatever a suite builds, such as its load tool, is built into a temporary
+  directory and never into the suite, or the seal would change.
 - A load that is more than a rate and a duration declares the rest in
   `[load]`, as `connections = 128`, and the suite reads it from
   `requirements.load`.

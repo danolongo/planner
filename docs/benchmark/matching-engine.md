@@ -308,6 +308,26 @@ From the planner and the test author:
 9. **The suite was again sealed without ever running against a working
    engine.** It was right again.
 
+### What was changed afterwards
+
+- Point 1: the grill asks one question in the user's terms (anything well
+  formed that should be refused), and the contract must state what is
+  accepted for every input, so that the read-back shows the user a line to
+  correct. It does not ask the user for the range of each field.
+- Point 2: no new rule. The percentile rule is stated for any percentile,
+  the median included, and is an estimate at each. The figures for how far
+  estimates have been from measurements now live only in these documents,
+  and the skill sets no safety margin: the user judges the room.
+- Point 3: `units.md` says how to separate the time a unit takes from the
+  time it keeps a resource busy, as two units.
+- Point 4: one sentence in the skill.
+- Point 5: the core has three verdicts. A design no theorem covers and no
+  search refutes is *unsettled*, is never shown as safe and never ranked.
+- Point 7: the builder gets pass or fail for a hidden test and nothing else.
+- Points 8 and 9: the test author builds outside the suite, and must see
+  every test fail for the right reason against a server that does nothing.
+- Point 6 stands: sequential correctness is the suite's reference to check.
+
 ## What this does not show
 
 - **One example, built once per arm.** The latency ordering of plan mode and

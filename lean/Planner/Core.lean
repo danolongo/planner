@@ -44,5 +44,21 @@ def violation (actions : List α) (ok : σ → Bool) (s : σ) : Nat → Option (
 def refute (actions : List α) (ok : σ → Bool) (depth : Nat) : Option (List α) :=
   (List.range (depth + 1)).findSome? (sys.violation actions ok sys.init)
 
+/-- What is known about a design. A search that finds nothing settles nothing:
+a design is safe only when a theorem covers it. -/
+inductive Verdict (α : Type) where
+  | proven
+  | refuted (trace : List α)
+  /-- Not covered by a theorem, and no violation within `searched` actions. -/
+  | unsettled (searched : Nat)
+
+/-- The verdict on a system that a theorem covers or not (`proved`), after
+searching traces of at most `depth` actions. A violation outranks a claim of
+proof: if both are there, the theorem is about something else. -/
+def verdict (proved : Bool) (actions : List α) (ok : σ → Bool) (depth : Nat) : Verdict α :=
+  match sys.refute actions ok depth with
+  | some trace => .refuted trace
+  | none => if proved then .proven else .unsettled depth
+
 end System
 end Planner

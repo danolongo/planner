@@ -42,8 +42,8 @@ def _tests(junit: Path, hidden: list[str]):
         yield {
             "test": f"{case.get('classname')}::{case.get('name')}",
             "passed": problem is None,
-            # Hidden scenarios stay hidden from the builder: it gets the verdict, not the trace.
-            "detail": None if problem is None else problem.get("message") if secret else problem.text,
+            # Hidden scenarios stay hidden from the builder: it gets the verdict and nothing else.
+            "detail": None if problem is None or secret else problem.text,
             "measured": {p.get("name"): float(p.get("value")) for p in case.iter("property")},
         }
 

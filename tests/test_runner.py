@@ -27,4 +27,4 @@ def test_only_the_files_a_suite_hides_keep_their_failures_to_themselves(tmp_path
         '<testcase classname="faults.test_kill" name="b"><failure message="short">the trace</failure></testcase>'
         '</testsuite>')
     open_, hidden = _tests(junit, ["faults/test_kill.py"])
-    assert (open_["detail"], hidden["detail"]) == ("the trace", "short")
+    assert (open_["detail"], hidden["detail"]) == ("the trace", None)

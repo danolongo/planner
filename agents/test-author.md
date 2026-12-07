@@ -71,6 +71,14 @@ cannot be produced without knowing how the system will be built, and which
 of the refuted designs would therefore pass your suite. Do not fake a fault
 in a way that could fail a correct system.
 
+Before you finish, run the whole suite against something that answers but
+does nothing (the plan's `noop` where it has one) and see every test fail at
+the assertion meant to catch it. A test that passes there, or fails
+somewhere else, is wrong.
+
+Build whatever the suite needs, such as its load tool, into a temporary
+directory and never into the suite: the seal covers every file in it.
+
 Write Python the way Python is meant to be written, and keep it short: a lot
 of code is a red flag. Leave nothing in the suite but its files. Report the
 files you wrote, the floor of your load generator, and anything in the

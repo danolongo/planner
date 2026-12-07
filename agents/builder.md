@@ -20,7 +20,7 @@ You are judged by a sealed suite you cannot change:
 
 Make the backend correct by construction, from the design's own argument for
 why it is safe, rather than by reacting to failures one at a time. When a
-hidden test fails you are told that it failed, not how; reason from the design
+hidden test fails you are told that it failed, and nothing else; reason from the design
 about which interleaving or crash point you have not handled.
 
 `plan/contract.md` is what was agreed: the operations, the faults to survive

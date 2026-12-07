@@ -26,6 +26,20 @@ allowed: a system built on anything else gets recipes written the same way.
   the business of the rules in `Planner.Metric`, not of the prices.
 - If nothing here fits and you cannot see how to measure a unit, ask the user.
 
+## Elapsed and busy
+
+A unit's price is the time it takes. That is what a request waits, and what
+the paths add up. It is not always the time the unit keeps something busy: a
+network round trip takes twenty microseconds and occupies a core for seven;
+handing work to another thread takes as long as the wake-up and costs both
+threads some of it.
+
+Where the two differ, make them two units: the step a path performs, priced
+by elapsed time, and what it keeps busy, priced by the time the resource is
+held (processor time for the cores, time under the lock for a lock). No
+handler step performs the second; a resource is charged with it. Charging
+the cores with elapsed time predicts a saturation that never happens.
+
 ## The recipe contract
 
 ```toml

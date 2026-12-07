@@ -28,7 +28,10 @@ give your recommended answer with each, and challenge answers that are
 convenient rather than true ("it never fails", "as fast as possible").
 
 - **Operations**: each operation, over whatever protocol it arrives by, its
-  inputs, and what it promises.
+  inputs, and what it promises. Ask once, in the user's terms, whether there
+  is anything a client could send that is well formed but should be refused,
+  such as an order too large or an upload too big. Do not ask for the range
+  of each field: you state those yourself in the contract, below.
 - **Invariants**: what must never happen, in plain words, including under
   retries, concurrent requests and crashes. Where one names a time, such as a
   lease or how stale a read may be, it goes in a `[bounds]` table of the
@@ -68,11 +71,19 @@ convenient rather than true ("it never fails", "as fast as possible").
 
 Write the numbers to `plan/suite/requirements.toml` in the example's format,
 and everything else to `plan/contract.md`: each operation with its inputs and
-every answer it can give, the invariants, the faults in and out of scope, the
+every answer it can give, what is accepted for every input and what an input
+outside that gets, the invariants, the faults in and out of scope, the
 promises about what eventually happens, and each decision the user made with
 the question that led to it. Read both and `plan/machines.toml` back to the
 user for agreement. Later phases and both agents work from these files, so a
 point that is not in them was not agreed.
+
+The contract is never silent about an input. For each one, state what is
+accepted, from what you were told (64 symbols means 0 to 63) and otherwise
+from what its representation can hold, and say which it was. A user who was
+never asked will still see "any quantity up to four billion is accepted" in
+the read-back and say that it is wrong; they cannot correct a line that is
+not there.
 
 If the user cannot be asked, do not fill the gaps silently: write each open
 point in `plan/contract.md` as an assumption with the answer you chose and
@@ -105,7 +116,10 @@ workload is the path of units a request takes.
 
 Name the executable `model`. It must behave as the example's `Main.lean` does:
 
-- with no argument it prints every design's verdict, counterexample and paths;
+- with no argument it prints every design's `verdict` and paths. A verdict is
+  one of three: proven, refuted with its counterexample, or unsettled, which
+  means no theorem covers the design and the search found nothing within the
+  depth it was given;
 - with `predict` it reads the prices, the requirements and the target
   machine's facts, and prints the proven designs ranked for the user's
   metric, each with whether it meets the target;
@@ -148,8 +162,13 @@ Rules:
 
 - `lake build` must pass with no `sorry` and no added axioms.
 - A design is proven only if it is in the list the safety theorem covers.
+- A search that finds nothing proves nothing, and its depth is a choice. Every
+  design must end proven or refuted. One that is unsettled is unfinished:
+  search deeper, or prove it. Whenever the model gains a step or an action,
+  the shortest counterexamples get longer, so search deeper again. An
+  unsettled design is never shown to the user as safe and never ranked.
 - Never weaken an invariant to get a proof through. If you cannot prove a
-  design, report it as unproven.
+  design, report it as unsettled.
 - Where one design's path is contained in another's, prove it with
   `Path.time_le_of_sublist`: that ranking holds on any hardware.
 
@@ -173,22 +192,29 @@ metric, and say in its doc comment why they apply:
 | The metric is about | Rule |
 |---|---|
 | Mean latency | `Workload.mean` with mean prices |
-| A latency percentile | `Workload.worst` with percentile prices: the tail of the work itself, without waiting |
+| A latency percentile, the median included | `Workload.worst` with prices at that percentile: the work itself, without waiting |
 | Whether a rate can be sustained | `Resource.sustains` for every resource requests queue for |
 | The highest sustainable rate | the smallest `Resource.capacity` |
 | Latency at a given rate, when a resource runs hot | add `Resource.queued` for that resource |
 | Work done once for everything waiting, such as one sync for many writes | `Batch.mean` or `Batch.worst` at the rate of the requests that share it |
 
 A resource is anything with a fixed number of servers: a connection pool, the
-cores, a lock on a hot row. If the system has behaviour none of the rules
+cores, a lock on a hot row. Charge a resource with the time a unit keeps it
+busy, which is not always the time the unit takes: see "Elapsed and busy" in
+[units.md](units.md).
+
+A bound that is not the metric, such as how long a restart or a migration
+may take, is priced the same way: the number of things to do, times the
+unit's price, over however many do it at once. If the system has behaviour none of the rules
 covers, tell the user what the prediction leaves out rather than stretching a
 rule to fit.
 
-The percentile figure is an estimate, not a bound. It leaves out waiting,
-contention between requests and stalls of the machine, and in every backend
-built so far the measured p99 was 1.2 to 2.4 times above it. Call it the
-estimated tail when you report it, and say that a target within three times
-the estimate is not safely met.
+A percentile figure is an estimate, not a bound, at every percentile. It
+leaves out waiting, contention between requests and stalls of the machine.
+Call it an estimate when you report it, show the target beside it, and let
+the user judge the margin: how much room is enough is theirs to decide for
+this system. The build phase measures it; `docs/benchmark/` records how far
+earlier estimates were from their measurements.
 
 Hand `Prices.ofJson` only the units the proven designs perform, and price
 only those: a refuted design is never ranked, so its units need no recipe.
