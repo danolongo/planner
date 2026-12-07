@@ -5,6 +5,10 @@ the machine it runs on. Prices do not carry over to another machine. The probe r
 and knows nothing about what they measure. A recipe prints either latency
 samples separated by whitespace, or a JSON object with `mean`, `p50` and `p99`,
 in the time unit it declares. The timing itself is done by the recipe's tools.
+
+One run of a recipe is one sample of a noisy machine, so each recipe runs
+several times: the price is the median run, and `spread` says how far apart
+the runs' means were.
 """
 
 import argparse
@@ -38,15 +42,25 @@ def summarise(output: str, unit: str) -> dict[str, int]:
     return {name: round(summary[name] * NANOSECONDS[unit]) for name in ("mean", "p50", "p99")}
 
 
-def price(recipes: Path, machine: str = "local") -> dict:
-    """Run every recipe in the file, after its optional top-level `setup` command.
+def repeated(runs: list[dict[str, int]]) -> dict:
+    """The median of several runs of one recipe, and the ratio of the slowest
+    run's mean to the fastest's."""
+    means = [run["mean"] for run in runs]
+    return {name: round(statistics.median(run[name] for run in runs)) for name in runs[0]} | {
+        "spread": round(max(means) / max(min(means), 1), 2)}
+
+
+def price(recipes: Path, machine: str = "local", runs: int = 3) -> dict:
+    """Run every recipe in the file `runs` times, after its optional top-level
+    `setup` command.
 
     The prices hold only for `machine`, the plan's name for where this runs."""
     units = tomllib.loads(recipes.read_text())
     if setup := units.pop("setup", None):
         _shell(setup, recipes.parent)
     psutil.cpu_times_percent()  # start the window that the steal figure covers
-    prices = {name: summarise(_shell(unit["run"], recipes.parent), unit["unit"])
+    prices = {name: repeated([summarise(_shell(unit["run"], recipes.parent), unit["unit"])
+                              for _ in range(runs)])
               for name, unit in units.items()}
     return {
         "machine": machine,
@@ -61,8 +75,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("recipes", type=Path, help="TOML file with one recipe per unit")
     parser.add_argument("--machine", default="local", help="the plan's name for this machine")
+    parser.add_argument("--runs", type=int, default=3, help="times to run each recipe")
     args = parser.parse_args()
-    json.dump(price(args.recipes, args.machine), sys.stdout, indent=2)
+    json.dump(price(args.recipes, args.machine, args.runs), sys.stdout, indent=2)
 
 
 if __name__ == "__main__":

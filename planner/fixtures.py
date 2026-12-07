@@ -6,6 +6,7 @@ admin connection URI) and optionally `PLANNER_REDIS`.
 """
 
 import base64
+import itertools
 import json
 import os
 import secrets
@@ -93,10 +94,15 @@ def backend(suite, database):
 def attack(backend, tmp_path):
     """Fire each `(method, path, body)` target once at a constant `rate` per second
     with vegeta, optionally calling `during` meanwhile. Returns the per-request
-    results and vegeta's summary report."""
+    results and vegeta's summary report. Redirects are answers, not followed.
+
+    Pushed past what it can sustain, the generator falls behind and sends fewer
+    requests than it was given, so compare with the results, never with a count."""
+    attacks = itertools.count()
 
     def attack(targets, rate, during=None):
-        targets_file, output = tmp_path / "targets", tmp_path / "results"
+        n = next(attacks)
+        targets_file, output = tmp_path / f"targets{n}", tmp_path / f"results{n}"
         targets_file.write_text("".join(
             json.dumps({"method": method, "url": backend.url + path,
                         "body": base64.b64encode(body).decode(),
@@ -104,7 +110,7 @@ def attack(backend, tmp_path):
             for method, path, body in targets))
         vegeta = subprocess.Popen(
             ["vegeta", "attack", "-format=json", f"-targets={targets_file}", f"-output={output}",
-             f"-rate={rate}", f"-duration={len(targets) / rate}s"])
+             f"-rate={rate}", f"-duration={len(targets) / rate}s", "-redirects=-1"])
         if during:
             during()
         vegeta.wait()
@@ -114,9 +120,26 @@ def attack(backend, tmp_path):
                                   check=True, capture_output=True, text=True).stdout
 
         results = [json.loads(line) for line in vegeta_json("encode", "-to=json").splitlines()]
-        return results, json.loads(vegeta_json("report", "-type=json"))
+        report = json.loads(vegeta_json("report", "-type=json"))
+        # vegeta's clock can end a run a request or two early: send those now.
+        if 0 < (missing := len(targets) - len(results)) <= 5:
+            results += attack(targets[-missing:], rate=missing)[0]
+        return results, report
 
     return attack
+
+
+@pytest.fixture(scope="session")
+def redis():
+    """Run a command against the Redis the backend was given, such as `redis("FLUSHDB")`
+    to play an operator emptying it."""
+    address = os.environ["PLANNER_REDIS"]
+
+    def redis(*command: str) -> str:
+        return subprocess.run(["redis-cli", "-u", address, *command],
+                              check=True, capture_output=True, text=True).stdout
+
+    return redis
 
 
 @pytest.fixture(scope="session")

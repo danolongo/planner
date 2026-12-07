@@ -20,12 +20,13 @@ from planner.machine import fingerprint
 
 
 def seal(*paths: Path) -> str:
-    """Hash of every file under `paths`, skipping hidden directories such as build output."""
+    """Hash of every file under `paths`, skipping hidden directories such as build
+    output and the caches an interpreter leaves behind."""
     digest = hashlib.sha256()
     for root in paths:
         for file in sorted(p for p in root.rglob("*") if p.is_file()):
             relative = file.relative_to(root)
-            if not any(part.startswith(".") for part in relative.parts):
+            if not any(part.startswith(".") or part == "__pycache__" for part in relative.parts):
                 digest.update(str(relative).encode() + b"\0" + file.read_bytes())
     return digest.hexdigest()
 

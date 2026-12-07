@@ -1,6 +1,6 @@
 import pytest
 
-from planner.probe import price, summarise
+from planner.probe import price, repeated, summarise
 
 
 def test_samples_are_summarised_in_nanoseconds():
@@ -16,7 +16,12 @@ def test_a_summary_is_only_converted():
 def test_recipes_run_after_setup_in_their_own_directory(tmp_path):
     recipes = tmp_path / "units.toml"
     recipes.write_text('setup = "echo 7 > seven"\n[read]\nunit = "ns"\nrun = "cat seven seven seven"\n')
-    assert price(recipes)["prices"] == {"read": {"mean": 7, "p50": 7, "p99": 7}}
+    assert price(recipes)["prices"] == {"read": {"mean": 7, "p50": 7, "p99": 7, "spread": 1.0}}
+
+
+def test_the_price_is_the_median_run_and_says_how_far_runs_were_apart():
+    runs = [{"mean": m, "p50": m, "p99": 10 * m} for m in (10, 50, 12)]
+    assert repeated(runs) == {"mean": 12, "p50": 12, "p99": 120, "spread": 5.0}
 
 
 def test_a_failing_recipe_stops_the_probe(tmp_path):

@@ -28,10 +28,19 @@ class Load(BaseModel):
     seconds: PositiveInt
 
 
-class Requirements(BaseModel):
+class Scenario(BaseModel):
+    """One load the backend must hold its metric under."""
+
     metric: Metric
     load: Load | None = None
     # Share of requests in each case the model prices, e.g. fresh and duplicate.
     workload: dict[str, PositiveFloat]
+
+
+class Requirements(Scenario):
     # Sizes and skew the model's resources depend on, e.g. rows and hot keys.
     data: dict[str, PositiveFloat] = {}
+    # Time limits the invariants name, in seconds, e.g. a lease or how stale a read may be.
+    bounds: dict[str, PositiveFloat] = {}
+    # Further loads with their own metric, by name, e.g. a nightly batch beside the daily traffic.
+    scenarios: dict[str, Scenario] = {}
