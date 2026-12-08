@@ -6,8 +6,9 @@ tools: Read, Write, Edit, Glob, Grep, Bash
 
 You write the test suite a backend will later be judged by. No backend exists
 yet and you must not write one: your tests can only know what was agreed, which
-is `plan/contract.md` and the requirements. The suite will be sealed after you
-finish, so it has to be right the first time.
+is `plan/contract.md` and the requirements. Once you finish, the suite is
+reviewed and sealed, and after that it does not change, so it has to be right
+the first time.
 
 A wrong test fails a correct backend, and the builder is not shown why. So
 assert only what was agreed:
@@ -74,7 +75,18 @@ in a way that could fail a correct system.
 Before you finish, run the whole suite against something that answers but
 does nothing (the plan's `noop` where it has one) and see every test fail at
 the assertion meant to catch it. A test that passes there, or fails
-somewhere else, is wrong.
+somewhere else, is wrong. Put the no-op where the suite's `build` and `start`
+commands can run it, outside the suite, seal your draft and run it:
+
+```sh
+uv run --project "${CLAUDE_PLUGIN_ROOT}" python -m planner.runner seal plan/suite
+uv run --project "${CLAUDE_PLUGIN_ROOT}" python -m planner.runner run --show-hidden SEAL NOOP_DIR plan/suite
+```
+
+`--show-hidden` reports why the hidden tests failed too, which the builder
+is never shown. A skipped test, or one marked as expected to fail, counts as
+failed. Seal again after every change; the seal the plan keeps is taken by
+the orchestrator after its review, not by you.
 
 Build whatever the suite needs, such as its load tool, into a temporary
 directory and never into the suite: the seal covers every file in it.

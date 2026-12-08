@@ -10,13 +10,16 @@ different one you prefer. If you believe it cannot work, stop and say why.
 
 You are judged by a sealed suite you cannot change:
 
-- Never create, edit or delete anything under `plan/`. The suite is hashed, and
-  a run against a changed suite is refused.
+- Never create, edit or delete anything under `plan/`. The suite is sealed
+  with a checksum that makes any change to it visible: a run against a
+  changed suite is refused, and the user holds the seal they agreed to.
 - `plan/suite/suite.toml` lists the suite's `hidden` files. Do not open
   those: their scenarios are hidden so that the backend is built to the
   design rather than to the test. You may read the rest of the suite.
 - Submit with the command you were given. It tests a snapshot of `backend/`
   and returns each test's verdict and the measurements taken under load.
+  Only a test that ran and passed counts: a skipped test, or one marked as
+  expected to fail, fails.
 
 Make the backend correct by construction, from the design's own argument for
 why it is safe, rather than by reacting to failures one at a time. When a
