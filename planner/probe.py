@@ -49,7 +49,10 @@ def _measure(name: str, unit: dict, cwd: Path) -> dict[str, int]:
     output = _shell(unit["run"], cwd)
     if not output.strip():
         raise ValueError(f"the recipe for {name!r} printed nothing")
-    return summarise(output, unit["unit"])
+    summary = summarise(output, unit["unit"])
+    if missing := [figure for figure in ("mean", "p50", "p99") if figure not in summary]:
+        raise ValueError(f"the recipe for {name!r} gave no {', '.join(missing)}")
+    return summary
 
 
 def repeated(runs: list[dict[str, int]]) -> dict:
@@ -74,8 +77,9 @@ def price(recipes: Path, machine: str = "local", runs: int = 3) -> dict:
     return {
         "machine": machine,
         "fingerprint": fingerprint(),
-        # CPU time the hypervisor gave to other tenants while we measured.
-        "steal_percent": getattr(psutil.cpu_times_percent(), "steal", 0.0),
+        # CPU time the hypervisor gave to other tenants while we measured;
+        # None where the platform does not report it.
+        "steal_percent": getattr(psutil.cpu_times_percent(), "steal", None),
         "prices": prices,
     }
 

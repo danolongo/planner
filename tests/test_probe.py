@@ -1,3 +1,6 @@
+from collections import namedtuple
+
+import psutil
 import pytest
 
 from planner.probe import price, repeated, summarise
@@ -41,3 +44,17 @@ def test_a_failing_recipe_stops_the_probe(tmp_path):
     recipes.write_text('[read]\nunit = "ns"\nrun = "false | cat"\n')
     with pytest.raises(Exception):
         price(recipes)
+
+
+def test_a_summary_missing_a_figure_names_the_recipe_and_the_figure(tmp_path):
+    recipes = tmp_path / "units.toml"
+    recipes.write_text("""[read]\nunit = "ns"\nrun = "echo '{\\"p50\\": 1}'"\n""")
+    with pytest.raises(ValueError, match="'read' gave no mean, p99"):
+        price(recipes)
+
+
+def test_steal_is_absent_where_the_platform_has_no_figure_for_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(psutil, "cpu_times_percent", lambda: namedtuple("times", "user idle")(1.0, 99.0))
+    recipes = tmp_path / "units.toml"
+    recipes.write_text('[read]\nunit = "ns"\nrun = "echo 7"\n')
+    assert price(recipes)["steal_percent"] is None
