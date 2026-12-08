@@ -63,6 +63,14 @@ Out of scope: Postgres restarting or losing data.
 In the model: all three, as the actions `crash`, `lost answer` and
 `cache emptied`.
 
+## What the suite produces
+All three faults: it kills the server mid-run, empties Redis mid-run, and
+retries every key once after both, as a client does whose answer was lost.
+
+## What the suite observes
+Besides the answers, the Postgres table `orders`, with a row per order:
+`idempotency_key` (text) and `id`, the `id` the answers show.
+
 ## Promises the proof does not cover
 None: every request is answered in one step.
 
@@ -90,7 +98,8 @@ memory_bytes = 4294967296
 
 ## `plan/model/lakefile.toml`
 
-The core is copied into `plan/model/core`, as the skill's phase 2 says.
+`PLANNER planner.rank copy plan/model` copies the core into
+`plan/model/core`, as the skill's phase 2 says.
 
 ```toml
 name = "model"
@@ -380,9 +389,24 @@ Running the model with the requirements printed:
 | `cacheFirst` | proven | `http, redisGet, pgCommit, redisSet` | `http, redisGet` |
 | `cacheArbiter` | refuted by two arrivals, then steps of requests `0, 1, 1`: the second finds the first's claim and answers with an order that is not stored | | |
 
-The search the core runs explored its budget of states for the two proven
-designs without closing: requests can keep arriving, so the space has no end.
-That is why the verdict rests on the theorem, not on the search.
+The report also carries what a person needs to check each verdict. Above the
+designs, the invariant they all share, as Lean prints its definition, and the
+action of each fault; beside a proven design, the theorem and its statement:
+
+```json
+{"invariant": "OrderService.Safe : State → Prop :=\n  fun s =>\n  s.store.orders ≤ 1 ∧ …",
+ "faults": {"crash": "crash", "lost answer": "loseAnswers", "cache emptied": "flushCache"},
+ "designs": [{"design": "upsert",
+   "verdict": {"verdict": "proven", "theorem": "OrderService.safe",
+     "statement": "∀ {d : Design}, d = Design.upsert ∨ d = Design.cacheFirst → spec.Safe (model d)",
+     "explored": 100000, "closed": false}, …}, …]}
+```
+
+The search explored its budget of states for the two proven designs without
+closing: requests can keep arriving, so the space has no end. That is why the
+verdict rests on the theorem, not on the search, and the theorem on `Safe`
+saying what the contract's invariants say, which the user agreed to with the
+definition in front of them.
 
 ## `plan/model/Main.lean`
 
@@ -572,21 +596,24 @@ func main() {
 # How a submitted backend is built and started. It must listen on $PORT,
 # answer GET /health once it is ready, use the Postgres database at
 # $DATABASE_URL and the Redis at $REDIS_URL, and keep its orders in a table
-# `orders` with columns `idempotency_key` and `id`, the id its answers show.
+# `orders` with columns `idempotency_key` and `id`, the id its answers show,
+# as plan/contract.md says the suite observes.
 build = ["go", "build", "-o", "server", "."]
 start = ["./server"]
+timeout = 600  # seconds for the whole suite
 
 # The builder gets the verdict of these, never their text or their traces.
 hidden = ["test_stress.py"]
 
-# What `conftest.py` and the tests import beyond pytest and Hypothesis.
-requires = ["httpx", "psycopg[binary]"]
+# What `conftest.py` and the tests import beyond pytest.
+requires = ["hypothesis", "httpx", "psycopg[binary]", "redis"]
 ```
 
 ## `plan/suite/conftest.py`
 
 The plugin gives a suite `suite`, `requirements` and `build`.
-Everything that knows this is an HTTP service in front of Postgres is here.
+Everything that knows this is an HTTP service in front of Postgres and Redis
+is here.
 It needs `$POSTGRES` and `$REDIS`, the URIs the recipes also use.
 
 ```python
@@ -602,7 +629,21 @@ import time
 import httpx
 import psycopg
 import pytest
+import redis
 from psycopg.conninfo import make_conninfo
+
+
+@pytest.fixture(scope="session")
+def prefix():
+    """A prefix for this run's keys: the cache outlives the run's database."""
+    return secrets.token_hex(4)
+
+
+@pytest.fixture(scope="session")
+def empty_cache():
+    """Produces the fault `cache emptied`: everything in the Redis is gone."""
+    with redis.Redis.from_url(os.environ["REDIS"]) as cache:
+        yield cache.flushdb
 
 
 @pytest.fixture(scope="session")
@@ -692,16 +733,34 @@ import httpx
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+# Keys are sent after a prefix of nine characters, so that they stay within 64.
+KEY = st.text(ALPHABET, min_size=1, max_size=55)
+ITEM = st.text(st.characters(exclude_categories=["Cc", "Cs"]), min_size=1).filter(
+    lambda item: len(item.encode()) <= 200)
+NOT_AN_ORDER = st.one_of(
+    st.none(), st.integers(), st.text(), st.lists(st.integers()), st.fixed_dictionaries({}),
+    st.fixed_dictionaries({"item": st.one_of(st.none(), st.integers(), st.just(""), st.text(min_size=201))}))
+NOT_A_KEY = st.one_of(st.text(ALPHABET, min_size=56, max_size=70), st.text("!$*,;@", min_size=1, max_size=8))
+
 
 @settings(max_examples=25, deadline=None)
-@given(keys=st.lists(st.sampled_from("abcdef"), min_size=1, max_size=20))
-def test_a_key_always_maps_to_its_own_order(backend, keys):
-    ids = {}
-    for key in keys:
-        response = httpx.put(f"{backend.url}/orders/{key}", json={"item": "book"})
+@given(key=KEY, items=st.lists(ITEM, min_size=1, max_size=5))
+def test_every_request_for_a_key_gets_the_first_order_whatever_its_body(backend, prefix, key, items):
+    ids = set()
+    for item in items:
+        response = httpx.put(f"{backend.url}/orders/{prefix}-{key}", json={"item": item})
         assert response.is_success
-        assert ids.setdefault(key, response.json()["id"]) == response.json()["id"]
-    assert len(set(ids.values())) == len(ids)
+        ids.add(response.json()["id"])
+    assert len(ids) == 1
+
+
+@settings(max_examples=50, deadline=None)
+@given(case=st.one_of(st.tuples(KEY, NOT_AN_ORDER), st.tuples(NOT_A_KEY, ITEM.map(lambda item: {"item": item}))))
+def test_anything_not_accepted_is_a_400_and_stores_nothing(backend, database, prefix, case):
+    key, body = f"{prefix}_{case[0]}", case[1]
+    assert httpx.put(f"{backend.url}/orders/{key}", json=body).status_code == 400
+    assert not database.execute("SELECT 1 FROM orders WHERE idempotency_key = %s", (key,)).fetchone()
 ```
 
 ## `plan/suite/test_stress.py`
@@ -719,23 +778,28 @@ def put(key):
     return ("PUT", f"/orders/{key}", BODY)
 
 
-def test_races_and_a_crash_never_break_the_invariants(backend, attack, database):
-    """Eight simultaneous requests per key, with the backend killed mid-run."""
-    keys = [f"race-{i // 8}" for i in range(16_000)]
+def test_races_and_every_fault_never_break_the_invariants(backend, attack, database, empty_cache, prefix):
+    """Eight simultaneous requests per key, with Redis emptied and the backend
+    killed mid-run, then every key retried once, as a client does whose answer
+    was lost."""
+    keys = [f"{prefix}-race-{i // 8}" for i in range(16_000)]
 
-    def crash():
-        time.sleep(2)
+    def faults():
+        time.sleep(1)
+        empty_cache()
+        time.sleep(1)
         backend.restart()
 
-    results, _ = attack([put(key) for key in keys], rate=4000, during=crash)
+    results, _ = attack([put(key) for key in keys], rate=4000, during=faults)
+    retried, _ = attack([put(key) for key in dict.fromkeys(keys)], rate=1000)
     shown = {}
-    for r in results:
+    for r in results + retried:
         if 200 <= r["code"] < 300:
             key = r["url"].rsplit("/", 1)[1]
             shown.setdefault(key, set()).add(json.loads(base64.b64decode(r["body"]))["id"])
     stored = {}
     for key, order in database.execute(
-            "SELECT idempotency_key, id FROM orders WHERE idempotency_key LIKE 'race-%'"):
+            "SELECT idempotency_key, id FROM orders WHERE idempotency_key LIKE %s", (f"{prefix}-race-%",)):
         stored.setdefault(key, set()).add(order)
     assert shown, "no request succeeded"
     assert all(len(orders) == 1 for orders in stored.values()), "a key has two orders"
@@ -743,16 +807,16 @@ def test_races_and_a_crash_never_break_the_invariants(backend, attack, database)
     assert all(ids <= stored.get(key, set()) for key, ids in shown.items()), "an answered order is not stored"
 
 
-def test_meets_the_metric_under_the_agreed_load(backend, attack, requirements, record_property):
+def test_meets_the_metric_under_the_agreed_load(backend, attack, requirements, prefix, record_property):
     rng = random.Random(0)
     total = sum(requirements.workload.values())
     keys = []
     for i in range(requirements.load.rate * requirements.load.seconds):
         retry = keys and rng.random() < requirements.workload["duplicate"] / total
-        keys.append(rng.choice(keys) if retry else f"load-{i}")
+        keys.append(rng.choice(keys) if retry else f"{prefix}-load-{i}")
 
     # Warm up first: the metric is for steady state, not a backend that has just started.
-    attack([put(f"warm-{i}") for i in range(requirements.load.rate)], rate=requirements.load.rate)
+    attack([put(f"{prefix}-warm-{i}") for i in range(requirements.load.rate)], rate=requirements.load.rate)
     _, report = attack([put(key) for key in keys], rate=requirements.load.rate)
     measured = {
         "mean": report["latencies"]["mean"] / 1e9,
@@ -781,5 +845,5 @@ Things other suites needed that this one does not:
 - Where the right answer to a request is a refusal, such as a 409 for a
   sold-out item, count correct answers yourself; the load generator's own
   throughput figure counts only 2xx.
-- A cache outlives the run's database. Put a per-run random prefix on every
-  key so that one run cannot read another's entries.
+- A cache outlives the run's database, which is why every key here carries
+  the run's `prefix`: one run cannot read another's entries.
