@@ -3,7 +3,7 @@ name = "planner"
 version = "0.1.0"
 description = "Plans backends by proving designs in Lean and pricing them on real hardware"
 requires-python = ">=3.13"
-dependencies = ["hypothesis", "mcp", "psutil", "py-cpuinfo", "pydantic", "pytest"]
+dependencies = ["hypothesis", "psutil", "py-cpuinfo", "pydantic", "pytest"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
