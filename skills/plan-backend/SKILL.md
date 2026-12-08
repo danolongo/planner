@@ -20,8 +20,20 @@ complete plan, file by file.
 
 ## Before starting
 
-Run `lake --version` and `uv --version`. If either is missing, say what to
-install and stop: nothing after the grill works without them.
+Check three things, and stop with what to do about it if one fails, because
+nothing after the grill works without them:
+
+- `uv --version` answers.
+- `lean --version` answers with the version in
+  `${CLAUDE_PLUGIN_ROOT}/lean/lean-toolchain`. The core is written for that
+  version and no other.
+- The two paths in `PLANNER` above are real paths. If either still reads as
+  a `${...}` placeholder or is empty, the skill was not loaded from an
+  installed plugin; do not run its commands.
+
+The tools a plan measures with are not known yet. Check for them when the
+units and the suite's tools are chosen, in phases 3 and 4, before relying on
+them.
 
 Then say what this will cost and whether it is worth it. The skill earns its
 cost where a design can be wrong in a way tests would miss (an invariant
@@ -356,7 +368,8 @@ PLANNER planner.runner run SEAL backend plan/suite plan/model plan/contract.md p
 ```
 
 A test that was skipped or expected to fail counts as failed, and a suite
-that could not run reports why in `error`.
+that could not run, or ran past the `timeout` in its `suite.toml`, reports
+why in `error`.
 
 If a stress test fails for a reason the builder cannot find in the backend,
 run the command yourself with `--show-hidden` after `run`, which shows what

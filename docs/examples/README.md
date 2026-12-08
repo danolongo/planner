@@ -211,6 +211,37 @@ claims were instructions, not checks. What changed:
 - **The skill says when not to use it**, checks for its tools before the
   grill, and writes nothing into the plugin's own directory.
 
+A second review of the result got past two of those checks and found more.
+What changed again:
+
+- **A verdict can be audited.** The report prints the invariant as Lean has
+  it, each fault beside its action, and for a proven design the theorem's
+  name and statement and how many states were also searched. The skill shows
+  the user each invariant in plain words beside its Lean and asks whether
+  they say the same thing. Proving the wrong property cannot be prevented,
+  only made visible, and that agreement is what "proven" rests on.
+- **All designs share one invariant** by construction.
+- **A forged proof fails the build.** The model's `main` is wrapped in a check
+  that rejects unsafe code, replaced implementations, `sorry` and extra
+  axioms anywhere in the model.
+- **A fault must act:** one that changes no explored state of any design is
+  an error.
+- **The plan's copy of the core is compared with the plugin's** before every
+  report and ranking.
+- **Requirements reject unknown keys** and must state their faults.
+- **Numbers are not rounded silently** on their way into a model.
+- **The runner has a timeout**, and kills what the suite started.
+- **A target described by hand can match its prices**, on the facts it states.
+- **The metric rules are called what they are:** definitions with stated
+  assumptions, whose figures are estimates.
+- **The worked example's suite** now produces every agreed fault, tests the
+  refusals, and observes only what its contract names.
+
+Still open after both reviews: a model's `main` is not forced to use the
+check or the core's report; the suite's hidden files and the seal rest on
+the builder doing as it is told; and this version has not been run end to
+end.
+
 Not changed: the length of the grill, which has still not been run with a
 person, and the pages above, which describe the plugin as it was when each
 example was built.

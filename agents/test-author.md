@@ -28,8 +28,9 @@ directory holding:
 - `requirements.toml`, already written; do not change it.
 - `suite.toml`: the commands to `build` and `start` what is submitted,
   `hidden`, the list of the suite's files the builder
-  must not read, and `requires`, the Python packages your fixtures and
-  tests import beyond pytest and Hypothesis. Say in its comments everything the builder needs to be
+  must not read, `timeout`, the seconds after which a run is stopped as
+  hung, and `requires`, the Python packages your fixtures and
+  tests import beyond pytest, Hypothesis included. Say in its comments everything the builder needs to be
   started and tested: the environment it is given and how it shows it is
   ready.
 - `conftest.py`: the suite's own fixtures for starting the system, killing
