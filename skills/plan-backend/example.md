@@ -95,8 +95,6 @@ The core is copied into `plan/model/core`, as the skill's phase 2 says.
 ```toml
 name = "model"
 defaultTargets = ["model"]
-# A `sorry` anywhere fails the build.
-leanOptions = { warningAsError = true }
 
 [[require]]
 name = "planner"
@@ -250,16 +248,17 @@ def Safe (s : State) : Prop :=
 
 instance : DecidablePred Safe := fun _ => inferInstanceAs (Decidable (_ ∧ _))
 
-/-- The faults the contract puts in the model, by the names in the requirements. -/
-def faults : List (String × Action) :=
-  [("crash", .crash), ("lost answer", .loseAnswers), ("cache emptied", .flushCache)]
+/-- What every design is judged by: the invariant, the faults the contract
+puts in the model by the names in the requirements, and when a request has
+completed. -/
+def spec : Spec State Action where
+  faults := [("crash", .crash), ("lost answer", .loseAnswers), ("cache emptied", .flushCache)]
+  ok := invariant% Safe
+  done s := !s.shown.isEmpty
 
 def model (d : Design) : Model State Action where
   system := system d
   moves s := .arrive :: (List.range s.inFlight.length).map .advance
-  faults := faults
-  ok s := decide (Safe s)
-  done s := !s.shown.isEmpty
 
 /-! ## Correctness -/
 
@@ -286,7 +285,7 @@ private theorem handler_inv {d : Design} {r r' : Request} {s s' : Store} {op : O
   rcases hd with rfl | rfl <;> cases pc <;> cases cached <;> by_cases ho : orders = 0 <;>
     simp_all [handler, Good] <;> obtain ⟨rfl, -, rfl⟩ := h <;> simp_all <;> omega
 
-theorem safe {d : Design} (hd : d = .upsert ∨ d = .cacheFirst) : (model d).Safe := by
+theorem safe {d : Design} (hd : d = .upsert ∨ d = .cacheFirst) : spec.Safe (model d) := by
   suffices ∀ s, (system d).Reachable s → Inv s by
     intro s hs
     obtain ⟨h1, -, h3, -⟩ := this s hs
@@ -402,7 +401,7 @@ deriving instance ToJson for Op, Design, Action
 def designs : List Design := [.checkThenInsert, .upsert, .cacheFirst, .cacheArbiter]
 
 /-- The safety proof of each design that has one. -/
-def proofs : (d : Design) → Option (Proof (model d).Safe)
+def proofs : (d : Design) → Option (Proof (spec.Safe (model d)))
   | .upsert => some (proof% safe (.inl rfl))
   | .cacheFirst => some (proof% safe (.inr rfl))
   | _ => none
@@ -411,16 +410,12 @@ def proofs : (d : Design) → Option (Proof (model d).Safe)
 probe's `prices`. -/
 def input : IO Json := do IO.ofExcept (Json.parse (← (← IO.getStdin).getLine))
 
-/-- Every design's verdict, and the path each case of the workload takes.
-Fails if the requirements agree on a fault the model has no action for. -/
+/-- The core's report on every design, with the path each case of the
+workload takes. -/
 def report : IO Unit := do
-  let input ← input
-  IO.ofExcept <| designs.forM fun d => (model d).declares input
-  IO.println <| toJson <| designs.map fun d => Json.mkObj [
-    ("design", toJson d),
-    ("verdict", toJson ((model d).verdict (proofs d))),
-    ("paths", Json.mkObj [
-      ("fresh", toJson (freshPath d)), ("duplicate", toJson (duplicatePath d))])]
+  IO.println (← IO.ofExcept (spec.report designs model proofs (extra := fun d =>
+    [("paths", Json.mkObj [("fresh", toJson (freshPath d)), ("duplicate", toJson (duplicatePath d))])])
+    (← input)))
 
 /-- Rank the proven designs for the user's metric, a latency percentile under
 a workload of first requests and retries. Requests are sequential store
@@ -429,7 +424,7 @@ for the tail an estimate, the slowest case at 99th-percentile prices, shown
 beside the target for the measurement to check. -/
 def predict : IO Unit := do
   let input ← input
-  let proven := designs.filter fun d => (model d).verdict (proofs d) matches .proven _
+  let proven := designs.filter fun d => spec.verdict (model d) (proofs d) matches .proven ..
   let (target, rows) ← IO.ofExcept do
     let prices ← input.getObjVal? "prices"
     let mean ← Prices.ofJson "mean" prices
@@ -439,12 +434,14 @@ def predict : IO Unit := do
     let rows ← proven.mapM fun d => do
       let workload ← Workload.of [(fresh, freshPath d), (duplicate, duplicatePath d)]
       pure (workload.worst p99, workload.mean mean, d)
-    pure ((← need input ["requirements", "metric", "target"] 1e9), rows)
+    pure ((← need input ["requirements", "metric", "target"] 1000000000), rows)
   IO.println <| toJson <| (rows.mergeSort (·.1 ≤ ·.1)).map fun (tail, mean, d) =>
     Json.mkObj [("design", toJson d), ("meanNs", mean), ("p99EstimateNs", tail),
       ("targetNs", target)]
 
-def main : List String → IO Unit
+/-- `audited%` fails the build if any code of the model could forge what the
+report says. -/
+def main : List String → IO Unit := audited% fun
   | ["predict"] => predict
   | _ => report
 ```
@@ -476,7 +473,7 @@ def resources (cores hotItems : Nat) : List (Resource Op) := [
 
 def predict : IO Unit := do
   let input ← input
-  let proven := designs.filter fun d => (model d).verdict (proofs d) matches .proven _
+  let proven := designs.filter fun d => spec.verdict (model d) (proofs d) matches .proven ..
   let rows ← IO.ofExcept do
     let price ← input.getObjVal? "prices" >>= Prices.ofJson "mean"
     let target ← need input ["requirements", "metric", "target"]
