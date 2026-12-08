@@ -4,6 +4,7 @@ import sys
 import tomllib
 
 from planner.machine import fingerprint
+from planner.rank import measured_on
 
 
 def test_this_machine_prints_as_a_table_of_facts():
@@ -27,3 +28,11 @@ def test_the_model_is_asked_about_the_named_machine(tmp_path):
         "machine": "production", "priced_on": "local", "absolute": False,
         "ranking": {"prices": {"read": {"mean": 7}}, "requirements": {"metric": {"target": 1}},
                     "machine": {"cores": 2}}}
+
+
+def test_prices_are_absolute_only_on_the_machine_they_were_measured_on():
+    priced = {"machine": "local", "fingerprint": {"cores": 8, "cpu": "X"}}
+    assert measured_on(priced, "local", {"cores": 8, "cpu": "X", "burst_credits": 0})
+    assert not measured_on(priced, "local", {"cores": 4, "cpu": "X"})
+    assert not measured_on(priced, "production", {"cores": 8, "cpu": "X"})
+    assert not measured_on({"machine": "local"}, "local", {"cores": 8})
