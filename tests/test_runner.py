@@ -1,3 +1,6 @@
+import time
+from pathlib import Path
+
 import pytest
 
 from planner.runner import _tests, run, seal
@@ -54,7 +57,7 @@ def _suite(tmp_path, contract: str, tests: str):
 
 
 def test_only_a_test_that_ran_and_passed_passes(tmp_path):
-    sealed, suite = _suite(tmp_path, 'hidden = ["test_it.py"]\n', '''import pytest
+    sealed, suite = _suite(tmp_path, 'hidden = ["test_it.py"]\ntimeout = 120\n', '''import pytest
 
 def test_ran(record_property):
     record_property("p99", 0.1)
@@ -81,7 +84,26 @@ def test_xpass():
 
 
 def test_a_suite_that_never_runs_is_reported(tmp_path):
-    sealed, suite = _suite(tmp_path, 'hidden = []\nrequires = ["./no-such-package"]\n', "")
+    sealed, suite = _suite(tmp_path, 'hidden = []\ntimeout = 120\nrequires = ["./no-such-package"]\n', "")
     result = run(sealed, suite, tmp_path)
     assert (result["passed"], result["tests"]) == (False, [])
     assert "no-such-package" in result["error"]
+
+
+def test_a_hung_suite_is_stopped_with_everything_it_started(tmp_path):
+    pid = tmp_path / "child.pid"
+    sealed, suite = _suite(tmp_path, 'hidden = []\ntimeout = 5\n', f"""import subprocess, time
+from pathlib import Path
+
+def test_hangs():
+    Path({str(pid)!r}).write_text(str(subprocess.Popen(["sleep", "600"]).pid))
+    time.sleep(600)
+""")
+    result = run(sealed, suite, tmp_path)
+    assert (result["passed"], result["error"]) == (False, "the suite ran longer than its timeout of 5 s and was stopped")
+    status = Path(f"/proc/{pid.read_text()}/status")
+    for _ in range(50):  # until init has reaped it
+        if not status.exists() or "State:\tZ" in status.read_text():
+            break
+        time.sleep(0.1)
+    assert not status.exists() or "State:\tZ" in status.read_text()

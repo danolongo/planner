@@ -8,11 +8,13 @@ carries that seal, so the user can check that a result came from their tests.
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -91,24 +93,39 @@ def run(sealed: str, suite: Path, build: Path, *also_sealed: Path, show_hidden: 
         junit = Path(tmp, "junit.xml")
         contract = tomllib.loads((suite / "suite.toml").read_text())
         # A suite names the packages its own fixtures import; the plugin ships none of them.
+        timeout = contract["timeout"]  # seconds; a hung backend must not hang the run
         packages = [arg for package in contract.get("requires", []) for arg in ("--with", package)]
-        pytest = subprocess.run(
-            ["uv", "run", "--project", str(Path(__file__).parents[1]), *packages, "python", "-m", "pytest", str(suite.resolve()), f"--rootdir={suite.resolve()}",
-             "-p", "planner.fixtures", "-p", "no:cacheprovider",
-             # An unexpected pass fails, so that the report tells it from a pass.
-             "-o", "xfail_strict=true", f"--junitxml={junit}"],
-            cwd=tmp, capture_output=True, text=True,
-            env=os.environ | {"PLANNER_BUILD": str(snapshot), "PYTHONDONTWRITEBYTECODE": "1"},
-        )
+        log = Path(tmp, "pytest.log")
+        with log.open("w") as out:  # a file, not a pipe that a surviving child could hold open
+            pytest = subprocess.Popen(
+                ["uv", "run", "--project", str(Path(__file__).parents[1]), *packages, "python", "-m", "pytest", str(suite.resolve()), f"--rootdir={suite.resolve()}",
+                 "-p", "planner.fixtures", "-p", "no:cacheprovider",
+                 # An unexpected pass fails, so that the report tells it from a pass.
+                 "-o", "xfail_strict=true", f"--junitxml={junit}"],
+                cwd=tmp, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
+                env=os.environ | {"PLANNER_BUILD": str(snapshot), "PYTHONDONTWRITEBYTECODE": "1"},
+            )
+            timed_out = False
+            try:
+                pytest.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+            finally:  # whatever the suite started goes with it, on time or not
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(pytest.pid, signal.SIGKILL)
+                pytest.wait()
         tests = list(_tests(junit, contract["hidden"], show_hidden)) if junit.exists() else []
+        output = log.read_text()
     result = {
         "sealed": sealed,
         "fingerprint": fingerprint(),
         "passed": bool(tests) and all(test["passed"] for test in tests),
         "tests": tests,
     }
-    if not tests:  # pytest never got as far as running a test: say what stopped it
-        result["error"] = "\n".join((pytest.stdout + pytest.stderr).splitlines()[-40:])
+    if timed_out:
+        result |= {"passed": False, "error": f"the suite ran longer than its timeout of {timeout} s and was stopped"}
+    elif not tests:  # pytest never got as far as running a test: say what stopped it
+        result["error"] = "\n".join(output.splitlines()[-40:])
     return result
 
 
