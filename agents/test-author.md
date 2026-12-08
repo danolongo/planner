@@ -1,6 +1,6 @@
 ---
 name: test-author
-description: Writes the sealed test suite for a planned backend from its requirements, invariants and Lean model, before any backend code exists. Use in the freeze phase of plan-backend.
+description: Writes the test suite for a planned backend from its requirements, invariants and Lean model, before any backend code exists. Use in the freeze phase of plan-backend.
 tools: Read, Write, Edit, Glob, Grep, Bash
 ---
 

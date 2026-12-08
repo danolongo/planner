@@ -305,7 +305,7 @@ altogether: a suite now brings its own. The results above are of the skill as it
    not in the model. *Changed: the grill now settles a list of faults, lost answers among them, and the plan records which of them the model contains.*
 5. **A design's units must be priced even when the design is refuted.**
    `Prices.ofJson` wants every unit any candidate names, so the probe
-   measures things only a refuted design uses. *Changed: the skill says to hand it, and price, only the proven designs' units.*
+   measures things only a refuted design uses. *Changed: the skill says to hand it, and price, only the proven designs' units. Later every unit a model lists had to be priced, so that none is silently free.*
 6. **One probe run is not enough.** The leaderboard was priced twice and one
    unit moved fivefold. Rankings rest on a single sample of a noisy machine. *Fixed: the probe runs each recipe three times, prices the median and reports the spread.*
 7. **The rule called a p99 bound is not one**, as above, and the skill's own
@@ -319,7 +319,7 @@ altogether: a suite now brings its own. The results above are of the skill as it
    stated limits. *Changed: the test author may assert only what the contract lists, the suite is reviewed against it before sealing, and a builder who finds no cause must stop instead of resubmitting.*
 10. **The seal covers cache directories** a test author's own checks leave in
     the suite, and the sealed model names the core by an absolute path, so a
-    plan is tied to the machine it was made on. *Fixed: the seal skips interpreter caches, and the model reaches the core through a link.*
+    plan is tied to the machine it was made on. *Fixed: the seal skips interpreter caches, and the model reaches the core through a link. Later each plan got its own copy of the core, so that a plugin update cannot change it.*
 
 ## What this does not show
 

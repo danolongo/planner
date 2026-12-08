@@ -5,7 +5,7 @@
     {
       "name": "planner",
       "source": "./",
-      "description": "Plans a backend by proving designs in Lean, ranking them on measured hardware, and building the winner against a sealed stress-test suite."
+      "description": "Plans a backend by challenging the requirements, modelling candidate designs in Lean and proving the models safe, ranking them on measured prices, and building the winner against a stress-test suite agreed beforehand."
     }
   ]
 }

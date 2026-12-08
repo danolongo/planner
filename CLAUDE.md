@@ -1,9 +1,11 @@
 # Planner
 
 A Claude Code plugin that plans and builds backends: it grills the user for
-requirements, models candidate designs in Lean (invariants and cost bounds),
-ranks them against a user-defined performance metric grounded in measured
-hardware constants, then builds the winner against a sealed stress-test suite.
+requirements, models candidate designs in Lean (invariants proven of the model, cost
+estimates), ranks them against a user-defined performance metric grounded in
+measured prices, then builds the winner against a stress-test suite agreed
+beforehand. The proof is about the model; the suite and the builder following
+the contract are what tie the code to it.
 
 ## Implementation rules (strict)
 

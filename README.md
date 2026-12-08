@@ -2,9 +2,13 @@
 
 A Claude Code plugin that plans and builds backends. It questions the user
 until the requirements are precise, models candidate designs in Lean, discards
-the ones it can refute, proves the rest safe, and ranks the survivors against
+the ones it can refute, proves the models of the rest safe, and ranks the survivors against
 the user's own performance metric using costs measured on the target hardware.
 The winner is then built against a stress-test suite agreed beforehand.
+
+What is proven is the model, against an invariant the user has read and
+agreed says what they meant. Nothing but the suite and the builder following
+the contract ties the built code to that model.
 
 It is worth its cost where a design can be wrong in a way tests would miss,
 such as an invariant under retries, concurrency or faults, or where designs
