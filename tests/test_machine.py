@@ -36,3 +36,10 @@ def test_prices_are_absolute_only_on_the_machine_they_were_measured_on():
     assert not measured_on(priced, "local", {"cores": 4, "cpu": "X"})
     assert not measured_on(priced, "production", {"cores": 8, "cpu": "X"})
     assert not measured_on({"machine": "local"}, "local", {"cores": 8})
+
+
+def test_a_target_described_by_hand_matches_on_the_facts_it_states():
+    priced = {"machine": "production", "fingerprint": {"cores": 2.0, "memory_bytes": 4096, "cpu": "X"}}
+    assert measured_on(priced, "production", {"cores": 2, "memory_bytes": 4096, "price_per_hour": 1})
+    assert not measured_on(priced, "production", {"cores": 4, "memory_bytes": 4096})
+    assert not measured_on(priced, "production", {"price_per_hour": 1})

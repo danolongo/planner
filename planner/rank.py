@@ -16,13 +16,13 @@ from pathlib import Path
 
 def measured_on(priced: dict, name: str, facts: dict) -> bool:
     """Whether the prices were measured on the machine `name` with these facts,
-    as far as can be checked: the probe ran under that name, and every fact of
-    the hardware it saw is recorded alike for the machine. `planner.machine`
-    records all of them for a detected machine; a machine described by hand
-    rarely matches."""
+    as far as can be checked: the probe ran under that name, and every fact the
+    machine's table states that the probe also saw is alike. A machine described
+    by hand states only a few facts; one that shares none with the probe's
+    cannot be checked, so it does not match."""
     seen = priced.get("fingerprint", {})
-    return priced["machine"] == name and bool(seen) and seen.items() <= facts.items()
-
+    shared = seen.keys() & facts.keys()
+    return priced["machine"] == name and bool(shared) and all(seen[f] == facts[f] for f in shared)
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
