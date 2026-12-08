@@ -1,6 +1,11 @@
+import Lean.Elab.SyntheticMVars
+import Lean.Util.CollectAxioms
+import Std.Data.HashSet
+
 /-!
 The core every backend model is written against: a transition system, the
-invariant proof rule, and a bounded search for counterexamples.
+invariant proof rule, a search for counterexamples whose reach the core fixes,
+and the verdict on a design.
 -/
 namespace Planner
 
@@ -12,9 +17,6 @@ structure System (σ α : Type) where
 
 namespace System
 variable {σ α : Type} (sys : System σ α)
-
-/-- Replay a trace of actions from the initial state. -/
-def run (trace : List α) : Option σ := trace.foldlM sys.step sys.init
 
 inductive Reachable : σ → Prop
   | init : Reachable sys.init
@@ -30,35 +32,105 @@ theorem invariant (inv : σ → Prop) (init : inv sys.init)
   | init => exact init
   | step _ hs ih => exact step _ _ _ ih hs
 
-/-- A trace of at most `depth` actions from `s` to a state violating `ok`. -/
-def violation (actions : List α) (ok : σ → Bool) (s : σ) : Nat → Option (List α)
-  | 0 => if ok s then none else some []
-  | depth + 1 =>
-    if ok s then
-      actions.findSome? fun a => do
-        let s' ← sys.step s a
-        (a :: ·) <$> violation actions ok s' depth
-    else some []
-
-/-- The shortest trace of at most `depth` actions that violates `ok`. -/
-def refute (actions : List α) (ok : σ → Bool) (depth : Nat) : Option (List α) :=
-  (List.range (depth + 1)).findSome? (sys.violation actions ok sys.init)
-
-/-- What is known about a design. A search that finds nothing settles nothing:
-a design is safe only when a theorem covers it. -/
-inductive Verdict (α : Type) where
-  | proven
-  | refuted (trace : List α)
-  /-- Not covered by a theorem, and no violation within `searched` actions. -/
-  | unsettled (searched : Nat)
-
-/-- The verdict on a system that a theorem covers or not (`proved`), after
-searching traces of at most `depth` actions. A violation outranks a claim of
-proof: if both are there, the theorem is about something else. -/
-def verdict (proved : Bool) (actions : List α) (ok : σ → Bool) (depth : Nat) : Verdict α :=
-  match sys.refute actions ok depth with
-  | some trace => .refuted trace
-  | none => if proved then .proven else .unsettled depth
-
 end System
+
+/-- One design as the core judges it. -/
+structure Model (σ α : Type) where
+  system : System σ α
+  /-- The actions the search tries in a state: request steps, background work,
+  the passing of time. -/
+  moves : σ → List α
+  /-- Each fault the design must survive, by the name the requirements give it,
+  as the action that makes it happen. The search tries these in every state. -/
+  faults : List (String × α)
+  /-- The invariant. -/
+  ok : σ → Bool
+  /-- Some request has completed, in the model's own terms. -/
+  done : σ → Bool
+
+namespace Model
+variable {σ α : Type} (m : Model σ α)
+
+/-- The design is safe: `ok` holds in every reachable state, whatever the
+actions. -/
+def Safe : Prop := ∀ s, m.system.Reachable s → m.ok s = true
+
+/-- How many states the search explores at most. -/
+def budget : Nat := 100000
+
+/-- What the search saw. -/
+structure Search (α : Type) where
+  explored : Nat
+  /-- Every reachable state was explored. -/
+  closed : Bool
+  /-- A reachable state satisfies `done`. -/
+  progressed : Bool
+  /-- A shortest trace to a state violating `ok`. -/
+  counterexample : Option (List α)
+
+/-- Breadth first from the initial state, trying `moves` and every fault in
+each state, until a state violates `ok`, every reachable state was explored, or
+`budget` states were. -/
+def search [BEq σ] [Hashable σ] : Search α := Id.run do
+  let mut seen : Std.HashSet σ := {m.system.init}
+  let mut queue := #[(m.system.init, ([] : List α))]
+  let mut progressed := false
+  let mut explored := 0
+  while h : explored < queue.size ∧ explored < budget do
+    let (s, trace) := queue[explored]
+    explored := explored + 1
+    if !m.ok s then
+      return { explored, closed := false, progressed, counterexample := trace.reverse }
+    progressed := progressed || m.done s
+    for a in m.moves s ++ m.faults.map (·.2) do
+      if let some s' := m.system.step s a then
+        unless seen.contains s' do
+          seen := seen.insert s'
+          queue := queue.push (s', a :: trace)
+  return { explored, closed := explored == queue.size, progressed, counterexample := none }
+
+end Model
+
+/-- A proof of `p` that the core checked to rest on no `sorry` and no axiom
+beyond Lean's own three. Only `proof%` makes one. -/
+structure Proof (p : Prop) : Type where
+  private mk ::
+  holds : p
+
+open Lean Elab Term Meta in
+/-- `proof% h` hands over the theorem `h` as a `Proof`, and fails the build if
+`h` depends on `sorry` or on any axiom beyond `propext`, `Classical.choice` and
+`Quot.sound`. -/
+elab "proof% " h:term : term <= expected => do
+  let some p := (← whnfR (← instantiateMVars expected)).app1? ``Proof
+    | throwError "proof% makes a `Proof`, but {expected} is expected"
+  let e ← instantiateMVars (← elabTermEnsuringType h p <* synthesizeSyntheticMVarsNoPostponing)
+  let axioms ← e.getUsedConstants.toList.flatMapM fun c => return (← collectAxioms c).toList
+  let unsound := axioms.eraseDups.filter (![``propext, ``Classical.choice, ``Quot.sound].contains ·)
+  unless unsound.isEmpty do
+    throwError "{h} depends on {unsound}: a design is proven only by a proof that does not"
+  return mkApp2 (mkConst ``Proof.mk) p e
+
+/-- What is known about a design. Only a checked proof of `Safe` makes it
+proven, and a search that finds nothing settles nothing. -/
+inductive Verdict {σ α : Type} (m : Model σ α) where
+  | refuted (trace : List α)
+  /-- No explored state completes a request: the design is safe because
+  nothing happens. -/
+  | vacuous (explored : Nat) (closed : Bool)
+  | proven (proof : Proof m.Safe)
+  /-- No theorem covers the design, and the search found no violation. -/
+  | unsettled (explored : Nat) (closed : Bool)
+
+/-- The verdict on a design, given its safety proof if there is one. A
+violation outranks the proof, and doing nothing outranks being safe. -/
+def Model.verdict {σ α : Type} [BEq σ] [Hashable σ] (m : Model σ α) (proof : Option (Proof m.Safe)) :
+    Verdict m :=
+  let found := m.search
+  match found.counterexample, found.progressed, proof with
+  | some trace, _, _ => .refuted trace
+  | none, false, _ => .vacuous found.explored found.closed
+  | none, true, some proof => .proven proof
+  | none, true, none => .unsettled found.explored found.closed
+
 end Planner
