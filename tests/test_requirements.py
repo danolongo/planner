@@ -8,6 +8,7 @@ def test_a_plan_can_hold_bounds_and_further_scenarios():
     requirements = Requirements.model_validate({
         "metric": {"objective": "latency", "percentile": "p99", "target": 0.01},
         "workload": {"claim": 1},
+        "faults": [],
         "bounds": {"lease": 10},
         "scenarios": {"acks": {"metric": {"objective": "latency", "target": 0.005},
                                "load": {"rate": 2000, "seconds": 10, "connections": 64}, "workload": {"ack": 1}}},
@@ -35,3 +36,23 @@ def test_a_plan_names_the_faults_it_survives():
     requirements = Requirements.model_validate({
         "metric": {"objective": "latency"}, "workload": {"claim": 1}, "faults": ["crash"]})
     assert requirements.faults == ["crash"]
+
+
+PLAN = {"metric": {"objective": "latency"}, "workload": {"claim": 1}, "faults": []}
+
+
+@pytest.mark.parametrize("typo", [
+    {"fautls": ["crash"]},
+    {"bound": {"lease": 10}},
+    {"metric": {"objective": "latency", "taget": 0.01}},
+    {"scenarios": {"batch": {"metric": {"objective": "latency"}, "workload": {"a": 1}, "lod": {}}}},
+])
+def test_a_misspelt_key_is_refused(typo):
+    with pytest.raises(ValidationError):
+        Requirements.model_validate(PLAN | typo)
+
+
+def test_faults_must_be_written_even_when_none_are_agreed():
+    with pytest.raises(ValidationError, match="faults"):
+        Requirements.model_validate({key: value for key, value in PLAN.items() if key != "faults"})
+    assert Requirements.model_validate(PLAN).faults == []

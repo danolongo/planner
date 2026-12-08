@@ -9,7 +9,13 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt
 
 
-class Metric(BaseModel):
+class Strict(BaseModel):
+    """A table whose keys are all known, so that a misspelt one is an error."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class Metric(Strict):
     """What the user asked the system to be best at."""
 
     objective: Literal["latency", "throughput"]
@@ -36,7 +42,7 @@ class Load(BaseModel):
     seconds: PositiveInt
 
 
-class Scenario(BaseModel):
+class Scenario(Strict):
     """One load the system must hold its metric under."""
 
     metric: Metric
@@ -53,7 +59,8 @@ class Requirements(Scenario):
     # Further loads with their own metric, by name, e.g. a nightly batch beside the daily traffic.
     scenarios: dict[str, Scenario] = {}
     # The faults the plan agreed to survive, by name; the model must contain each.
-    faults: list[str] = []
+    # Required, so that leaving it out cannot skip the check; `[]` agrees on none.
+    faults: list[str]
 
 
 def main() -> None:
