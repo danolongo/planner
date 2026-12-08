@@ -5,12 +5,24 @@ from planner.probe import price, repeated, summarise
 
 def test_samples_are_summarised_in_nanoseconds():
     assert summarise("\n".join(map(str, range(1, 101))), "us") == {
-        "mean": 50_500, "p50": 50_500, "p99": 99_990}
+        "mean": 50_500, "p50": 50_500, "p99": 99_010}
+
+
+def test_few_samples_stay_within_the_range_observed():
+    assert summarise("7", "ns") == {"mean": 7, "p50": 7, "p99": 7}
+    assert summarise("1 2", "s")["p99"] <= 2e9
 
 
 def test_a_summary_is_only_converted():
-    assert summarise('{"mean": 0.5, "p50": 0.4, "p99": 2}', "ms") == {
-        "mean": 500_000, "p50": 400_000, "p99": 2_000_000}
+    assert summarise('{"mean": 0.5, "p50": 0.4, "p99": 2, "p99.9": 3}', "ms") == {
+        "mean": 500_000, "p50": 400_000, "p99": 2_000_000, "p99.9": 3_000_000}
+
+
+def test_a_recipe_that_prints_nothing_is_named(tmp_path):
+    recipes = tmp_path / "units.toml"
+    recipes.write_text('[read]\nunit = "ns"\nrun = "true"\n')
+    with pytest.raises(ValueError, match="read"):
+        price(recipes)
 
 
 def test_recipes_run_after_setup_in_their_own_directory(tmp_path):

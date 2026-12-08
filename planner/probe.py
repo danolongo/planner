@@ -1,10 +1,12 @@
 """Price a model's units on this machine.
 
 Every unit comes with a recipe: a shell command that measures one operation on
-the machine it runs on. Prices do not carry over to another machine. The probe runs the recipes it is given
-and knows nothing about what they measure. A recipe prints either latency
-samples separated by whitespace, or a JSON object with `mean`, `p50` and `p99`,
-in the time unit it declares. The timing itself is done by the recipe's tools.
+the machine it runs on. Prices do not carry over to another machine. The
+probe runs the recipes it is given and knows nothing about what they measure.
+A recipe prints either latency samples separated by whitespace, or a JSON
+object with `mean`, `p50`, `p99` and any other percentile it measures, such as
+`p99.9`, in the time unit it declares. The timing itself is done by the
+recipe's tools.
 
 One run of a recipe is one sample of a noisy machine, so each recipe runs
 several times: the price is the median run, and `spread` says how far apart
@@ -32,14 +34,22 @@ def _shell(command: str, cwd: Path) -> str:
 
 
 def summarise(output: str, unit: str) -> dict[str, int]:
-    """A recipe's output as nanoseconds: its mean, median and 99th percentile."""
-    try:
+    """A recipe's output as nanoseconds. Percentiles of samples are interpolated
+    between the samples, so they never leave the range observed."""
+    if output.lstrip().startswith("{"):
         summary = json.loads(output)
-    except ValueError:
+    else:
         samples = [float(sample) for sample in output.split()]
-        centiles = statistics.quantiles(samples, n=100)
+        centiles = statistics.quantiles(samples, n=100, method="inclusive")
         summary = {"mean": statistics.fmean(samples), "p50": centiles[49], "p99": centiles[98]}
-    return {name: round(summary[name] * NANOSECONDS[unit]) for name in ("mean", "p50", "p99")}
+    return {name: round(figure * NANOSECONDS[unit]) for name, figure in summary.items()}
+
+
+def _measure(name: str, unit: dict, cwd: Path) -> dict[str, int]:
+    output = _shell(unit["run"], cwd)
+    if not output.strip():
+        raise ValueError(f"the recipe for {name!r} printed nothing")
+    return summarise(output, unit["unit"])
 
 
 def repeated(runs: list[dict[str, int]]) -> dict:
@@ -59,8 +69,7 @@ def price(recipes: Path, machine: str = "local", runs: int = 3) -> dict:
     if setup := units.pop("setup", None):
         _shell(setup, recipes.parent)
     psutil.cpu_times_percent()  # start the window that the steal figure covers
-    prices = {name: repeated([summarise(_shell(unit["run"], recipes.parent), unit["unit"])
-                              for _ in range(runs)])
+    prices = {name: repeated([_measure(name, unit, recipes.parent) for _ in range(runs)])
               for name, unit in units.items()}
     return {
         "machine": machine,
