@@ -1,6 +1,6 @@
 ---
 name: plan-backend
-description: Plan and build a backend rigorously. Challenges the user's requirements, proves candidate designs in Lean, ranks the proven ones on measured hardware against the user's own performance metric, then builds the winner against a sealed stress-test suite. Use when the user wants a backend designed or built with correctness and performance evidence.
+description: Plan and build a backend rigorously. Challenges the user's requirements, proves candidate designs in Lean, ranks the proven ones on measured hardware against the user's own performance metric, then builds the winner against a stress-test suite agreed beforehand. Use when a backend has something to get wrong under concurrency or faults, or a performance target that designs would differ on, and the user wants evidence for the design. Not for ordinary services: it costs several times what planning and building directly does.
 argument-hint: "[what the backend should do]"
 ---
 
@@ -11,9 +11,23 @@ seen and agreed to; do not start a phase before the previous one is agreed.
 Everything you produce goes under `plan/` in the user's project, and the
 backend itself under `backend/`.
 
-`PLANNER` below stands for `uv run --project "${CLAUDE_PLUGIN_ROOT}" python -m`.
+`PLANNER` below stands for
+`UV_PROJECT_ENVIRONMENT="${CLAUDE_PLUGIN_DATA}/venv" uv run --project "${CLAUDE_PLUGIN_ROOT}" python -m`.
+Nothing is written into the plugin's own directory, which is replaced when
+the plugin updates.
 The worked example to imitate throughout is [example.md](example.md): a
 complete plan, file by file.
+
+## Before starting
+
+Run `lake --version` and `uv --version`. If either is missing, say what to
+install and stop: nothing after the grill works without them.
+
+Then say what this will cost and whether it is worth it. The skill earns its
+cost where a design can be wrong in a way tests would miss (an invariant
+under retries, concurrency or faults) or where designs differ on a
+performance target. If the user's system has neither, tell them so and offer
+to plan and build it directly instead.
 
 ## 1. Grill
 
@@ -91,17 +105,19 @@ what would change if it were wrong.
 
 ## 2. Formalize
 
-Create a Lean project in `plan/model/` that requires the core through a link,
-so that the sealed model does not name this machine's paths:
+Create a Lean project in `plan/model/` with its own copy of the core, so that
+the plan keeps the core it was proven against when the plugin updates:
 
 ```sh
-ln -sfn "${CLAUDE_PLUGIN_ROOT}/lean" plan/model/.planner
+mkdir -p plan/model/core
+cp -r "${CLAUDE_PLUGIN_ROOT}"/lean/{Planner,Planner.lean,lakefile.toml,lake-manifest.json,lean-toolchain} plan/model/core/
+cp plan/model/core/lean-toolchain plan/model/
 ```
 
 ```toml
 [[require]]
 name = "planner"
-path = ".planner"
+path = "core"
 ```
 
 Model the system as the example does: a state, one atomic operation per
@@ -173,8 +189,7 @@ hardware.
 Run the report with the requirements:
 
 ```sh
-python3 -c 'import json, sys, tomllib; print(json.dumps({"requirements": tomllib.load(sys.stdin.buffer)}))' \
-  < plan/suite/requirements.toml | lake -d plan/model exe model > plan/designs.json
+PLANNER planner.requirements plan/suite/requirements.toml | lake -d plan/model exe model > plan/designs.json
 ```
 
 Then explain `plan/designs.json` to the user in plain language: each
@@ -270,13 +285,13 @@ within a tenth of each other, say so and let the user choose.
 ## 4. Freeze the tests
 
 Spawn the `planner:test-author` agent to write the suite in `plan/suite/`. Give
-it `plan/contract.md`, the requirements, the model's `check` contract, and
+it `plan/contract.md`, the requirements, and
 `plan/units.toml` with its recipes, whose tools for starting and loading
 this kind of system it may reuse. It must not be given, and must not write,
 any backend code.
 
 The plugin gives a suite only what names no technology: its requirements,
-the built snapshot and the oracle. How to start the system, load it, kill it
+and the built snapshot. How to start the system, load it, kill it
 and look at what it stored is the suite's own, written for this plan.
 
 Review the suite yourself before the user sees it, against
@@ -294,14 +309,16 @@ following the contract ties the code to the proof. The user must hear this
 before sealing, not after.
 
 Review the suite and that list with the user and seal the suite together
-with the model:
+with the model and what was agreed:
 
 ```sh
-PLANNER planner.runner seal plan/suite plan/model
+PLANNER planner.runner seal plan/suite plan/model plan/contract.md plan/machines.toml plan/units.toml
 ```
 
-Give the seal to the user and tell them it is their record of the tests they
-agreed to. From here on nothing under `plan/` changes.
+Give the seal to the user. It is a checksum: it does not stop anyone changing
+these files, it makes a change visible, because the runner refuses a suite
+that no longer matches it and every result carries it. From here on nothing
+that was sealed changes without the user.
 
 ## 5. Build
 
@@ -312,11 +329,16 @@ suite reaches stores and scratch space through the environment variables
 (`TMPDIR`) on the storage the prices were measured on:
 
 ```sh
-PLANNER planner.runner run SEAL backend plan/suite plan/model
+PLANNER planner.runner run SEAL backend plan/suite plan/model plan/contract.md plan/machines.toml plan/units.toml
 ```
 
+A test that was skipped or expected to fail counts as failed, and a suite
+that could not run reports why in `error`.
+
 If a stress test fails for a reason the builder cannot find in the backend,
-read the failure yourself: the suite may be wrong. A wrong suite is not
+run the command yourself with `--show-hidden` after `run`, which shows what
+the builder is not shown, and read the failure: the suite or its environment
+may be wrong. A wrong suite is not
 repaired by resubmitting. Tell the user, correct it with them, and seal it
 again.
 

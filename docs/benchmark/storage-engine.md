@@ -242,8 +242,9 @@ not.
 The planner told the user the target was met by estimate but not safely,
 under the skill's rule that a target within three times the estimate is not
 safe. The measurements fell 1.1 and 1.9 times above the estimate, inside the
-band the first benchmark found. The rule earned its place: the honest answer
-was "probably", and the hidden test agrees.
+band the first benchmark found. The honest answer was "probably", and the
+hidden test agrees. (The three-times rule was later removed from the skill:
+the estimate is shown beside the target and the user judges the margin.)
 
 The builder passed the sealed suite on its first submission.
 

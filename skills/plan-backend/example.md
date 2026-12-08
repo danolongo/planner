@@ -1,7 +1,7 @@
 # Worked example: an idempotent order service
 
 A complete plan to imitate, file by file. It was built and measured; what the
-measurements showed is in `${CLAUDE_PLUGIN_ROOT}/docs/examples/`.
+measurements showed is in the plugin's `docs/examples/`.
 `tests/test_example.py` builds the listings under `plan/model/` against the
 core, runs the report and checks it against the verdicts shown here.
 
@@ -90,8 +90,7 @@ memory_bytes = 4294967296
 
 ## `plan/model/lakefile.toml`
 
-The core is reached through a link made with
-`ln -sfn "${CLAUDE_PLUGIN_ROOT}/lean" plan/model/.planner`.
+The core is copied into `plan/model/core`, as the skill's phase 2 says.
 
 ```toml
 name = "model"
@@ -101,7 +100,7 @@ leanOptions = { warningAsError = true }
 
 [[require]]
 name = "planner"
-path = ".planner"
+path = "core"
 
 [[lean_lib]]
 name = "OrderService"

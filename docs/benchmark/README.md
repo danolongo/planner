@@ -283,7 +283,8 @@ problems exposed its gaps. The planners, test authors and builders reported
 these, and the evaluation confirmed several:
 
 Most of these were changed after the benchmark; each item says what was
-done. The results above are of the skill as it was before.
+done. The fixtures named here were later removed from the plugin
+altogether: a suite now brings its own. The results above are of the skill as it was before.
 
 1. **The load fixture can send fewer requests than it is given.**
    `planner/fixtures.py` computes vegeta's duration from the number of

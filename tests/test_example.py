@@ -23,7 +23,7 @@ def listing(path):
 def test_the_model_builds_and_gives_the_verdicts_the_example_claims(tmp_path):
     for name in re.findall(r"^## `plan/model/([^`]+)`", EXAMPLE, re.M):
         (tmp_path / name).write_text(listing(f"plan/model/{name}"))
-    (tmp_path / ".planner").symlink_to(ROOT / "lean")
+    (tmp_path / "core").symlink_to(ROOT / "lean")
     # Lake stops to adopt the core's toolchain if the model names none.
     shutil.copy(ROOT / "lean/lean-toolchain", tmp_path)
     subprocess.run(["lake", "build"], cwd=tmp_path, check=True)

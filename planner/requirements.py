@@ -1,5 +1,9 @@
 """The user's requirements as the sealed test suites read them."""
 
+import json
+import sys
+import tomllib
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt
@@ -50,3 +54,14 @@ class Requirements(Scenario):
     scenarios: dict[str, Scenario] = {}
     # The faults the plan agreed to survive, by name; the model must contain each.
     faults: list[str] = []
+
+
+def main() -> None:
+    """Print a requirements file as the JSON a model's report reads, after checking it."""
+    text = Path(sys.argv[1]).read_text()
+    Requirements.model_validate(tomllib.loads(text))
+    json.dump({"requirements": tomllib.loads(text)}, sys.stdout)
+
+
+if __name__ == "__main__":
+    main()

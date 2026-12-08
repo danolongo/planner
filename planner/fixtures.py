@@ -1,11 +1,10 @@
 """Pytest fixtures every sealed suite gets: its own `suite.toml`, the user's
-requirements, the built snapshot of what was submitted, and the Lean oracle.
+requirements and the built snapshot of what was submitted.
 
 How to start the system, load it and break it belongs to the suite, in its own
 `conftest.py`: those depend on what was planned, and nothing here does.
 """
 
-import json
 import os
 import subprocess
 import tomllib
@@ -33,15 +32,3 @@ def build(suite) -> Path:
     source = Path(os.environ["PLANNER_BUILD"])
     subprocess.run(suite["build"], cwd=source, check=True)
     return source
-
-
-@pytest.fixture(scope="session")
-def oracle(suite, pytestconfig):
-    """Hand observations to the Lean model; returns the ones that violate its invariant."""
-
-    def oracle(observations: list[dict]) -> list:
-        return json.loads(subprocess.run(
-            suite["oracle"], cwd=pytestconfig.rootpath, input=json.dumps(observations),
-            check=True, capture_output=True, text=True).stdout)
-
-    return oracle

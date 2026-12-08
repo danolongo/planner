@@ -26,15 +26,15 @@ Imitate the suite in `${CLAUDE_PLUGIN_ROOT}/skills/plan-backend/example.md`. A s
 directory holding:
 
 - `requirements.toml`, already written; do not change it.
-- `suite.toml`: the commands to `build` and `start` what is submitted, the
-  `oracle` command, and `hidden`, the list of the suite's files the builder
+- `suite.toml`: the commands to `build` and `start` what is submitted,
+  `hidden`, the list of the suite's files the builder
   must not read, and `requires`, the Python packages your fixtures and
   tests import beyond pytest and Hypothesis. Say in its comments everything the builder needs to be
   started and tested: the environment it is given and how it shows it is
   ready.
 - `conftest.py`: the suite's own fixtures for starting the system, killing
   and restarting it, loading it, and observing what it stored. The plugin
-  provides only `suite`, `requirements`, `build` and `oracle`; read
+  provides only `suite`, `requirements` and `build`; read
   `${CLAUDE_PLUGIN_ROOT}/planner/fixtures.py` for what each gives.
 - `test_functional.py`: properties of the operations, written with Hypothesis
   so the cases are generated rather than listed.
@@ -58,8 +58,8 @@ The hidden tests must include:
    interleavings the model's counterexamples describe, with the system
    killed and restarted mid-run. Afterwards observe what it stored by the
    most direct means the contract allows (the store itself where there is
-   one, otherwise the system's answers after a restart) and pass what you
-   observed to `oracle`. It must return nothing.
+   one, otherwise the system's answers after a restart) and assert every
+   invariant of the contract on what you observed.
 2. **The metric under the agreed load.** Warm up, apply the workload mix at the
    required rate, record every measurement with `record_property`, and assert
    `requirements.metric.met_by(measured)`. Do the same for each of
@@ -79,8 +79,8 @@ somewhere else, is wrong. Put the no-op where the suite's `build` and `start`
 commands can run it, outside the suite, seal your draft and run it:
 
 ```sh
-uv run --project "${CLAUDE_PLUGIN_ROOT}" python -m planner.runner seal plan/suite
-uv run --project "${CLAUDE_PLUGIN_ROOT}" python -m planner.runner run --show-hidden SEAL NOOP_DIR plan/suite
+UV_PROJECT_ENVIRONMENT="${CLAUDE_PLUGIN_DATA}/venv" uv run --project "${CLAUDE_PLUGIN_ROOT}" python -m planner.runner seal plan/suite
+UV_PROJECT_ENVIRONMENT="${CLAUDE_PLUGIN_DATA}/venv" uv run --project "${CLAUDE_PLUGIN_ROOT}" python -m planner.runner run --show-hidden SEAL NOOP_DIR plan/suite
 ```
 
 `--show-hidden` reports why the hidden tests failed too, which the builder

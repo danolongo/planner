@@ -164,7 +164,8 @@ In the stress side, deferred by decision:
 
 9. ~~Fixtures and suites that name no technology.~~ Done after the
    storage-engine benchmark: the fixtures give a suite its requirements, the
-   built snapshot and the oracle, and nothing else.
+   built snapshot, and nothing else. The oracle was removed later: it
+   checked counts and replayed nothing.
 10. Crashes injected at named points, a clean cache per run, and a settle
     time between runs.
 11. Network faults, and a runner on a separate machine so that the seal is
@@ -176,3 +177,40 @@ Elsewhere:
     layout.
 13. No example has been priced or measured on a genuinely different
     machine; the second machine was simulated by pinning cores.
+
+## What a review changed afterwards
+
+After the matching-engine benchmark a fresh agent reviewed the plugin as a
+user who would have to rely on it. Its main finding was that the plugin's
+claims were instructions, not checks. What changed:
+
+- **Proven needs the proof.** A verdict of proven takes the safety theorem,
+  and the build fails if the theorem rests on `sorry` or an extra axiom.
+  Before, a design was proven because its name was in a list.
+- **The core bounds the search**, not the modeller, and reports how many
+  states it explored and whether the space closed.
+- **A fourth verdict, vacuous**, for a design in which no request can
+  complete.
+- **Agreed faults are checked against the model** by name.
+- **Pricing mistakes are errors:** a unit without a price, shares that add up
+  to nothing, a resource at exactly full use.
+- **The percentile estimate no longer decides** whether a target is met.
+- **The Lean oracle is gone.** It checked counts and replayed no history.
+  Nothing now ties the built code to the model but the suite and the builder
+  following the contract; a history replayed against the model would, and
+  is not built.
+- **The seal is called a checksum**, and covers the contract, the machines
+  and the recipes as well as the suite and the model with its copy of the
+  core.
+- **The runner fails a skipped test**, reports a suite that could not run,
+  and can show the orchestrator a hidden failure.
+- **Prices are called absolute** only when the machine's recorded facts
+  match, not its label.
+- **The worked example's model is built in a test**, and now has an action
+  for every agreed fault and all three invariants in what it proves.
+- **The skill says when not to use it**, checks for its tools before the
+  grill, and writes nothing into the plugin's own directory.
+
+Not changed: the length of the grill, which has still not been run with a
+person, and the pages above, which describe the plugin as it was when each
+example was built.
