@@ -140,7 +140,9 @@ is wrapped in `audited%`.
 A model assumes nothing about the machine or the data. Whatever a design
 depends on, such as the number of cores or of hot keys, it reads with `need`
 from the machine's facts or the requirements, as the second model in
-[example.md](example.md) does. What a
+[example.md](example.md) does. `need` rounds nothing: a value that is
+negative or not whole after its factor is an error, so choose a factor that
+keeps the value whole, such as nanoseconds for seconds. What a
 design chooses for itself, such as a pool's size, stays in the model, written
 in terms of those facts. If a fact it needs was never asked for, ask the user
 and add it to `plan/machines.toml`; do not guess it.
@@ -148,7 +150,7 @@ and add it to `plan/machines.toml`; do not guess it.
 **Faults, time and background work are actions.** The scheduler interleaves
 handler steps; add to it everything else that can happen between two steps:
 
-- every fault the user said must be survived, as an action in the model's
+- every fault the user said must be survived, as an action in the spec's
   `faults` under the name the requirements give it: a crash loses whatever
   lives only in the process, an emptied store loses what it held, a lost
   answer leaves the work done and enables the client's retry. A fault acts on everything the medium holds, not only on
