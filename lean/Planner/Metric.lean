@@ -11,6 +11,11 @@ All times are in nanoseconds.
 namespace Planner
 variable {υ : Type}
 
+/-- A model's units, every one of them listed, so that none goes unpriced. -/
+class Units (υ : Type) where
+  all : List υ
+  complete : ∀ u, u ∈ all
+
 /-- What one of each unit costs on the target hardware. -/
 abbrev Prices (υ : Type) := υ → Nat
 
@@ -36,15 +41,23 @@ theorem Path.time_le_of_sublist (price : Prices υ) {a b : Path υ} (h : a.Subli
   | cons _ _ ih => simp only [Path.time, List.map_cons, List.sum_cons] at *; omega
   | cons_cons _ _ ih => simp only [Path.time, List.map_cons, List.sum_cons] at *; omega
 
-/-- Each case of a workload: its share of requests and the path they take. -/
-abbrev Workload (υ : Type) := List (Nat × Path υ)
+/-- Each case of a workload: its share of requests and the path they take.
+The shares add up to more than nothing. -/
+structure Workload (υ : Type) where
+  cases : List (Nat × Path υ)
+  shares : 0 < (cases.map (·.1)).sum
 
 namespace Workload
+
+/-- The workload of these cases; fails if their shares add up to nothing. -/
+def of (cases : List (Nat × Path υ)) : Except String (Workload υ) :=
+  if h : 0 < (cases.map (·.1)).sum then pure ⟨cases, h⟩
+  else throw "the shares of the workload add up to nothing"
 
 /-- Time per request averaged over the workload. Exact for mean prices; says
 nothing about a percentile, which the rare slow case decides. -/
 def mean (price : Prices υ) (w : Workload υ) : Nat :=
-  (w.map fun (share, path) => share * path.time price).sum / (w.map (·.1)).sum
+  (w.cases.map fun (share, path) => share * path.time price).sum / (w.cases.map (·.1)).sum
 
 /-- Time of the slowest case. No percentile of the workload exceeds the same
 percentile of its slowest case, so with percentile prices this bounds the tail
@@ -53,11 +66,11 @@ resource, contention between requests and stalls of the machine come on top.
 It is an estimate at whatever percentile the prices are, to be checked against
 the measurement. -/
 def worst (price : Prices υ) (w : Workload υ) : Nat :=
-  (w.map (·.2.time price)).foldr max 0
+  (w.cases.map (·.2.time price)).foldr max 0
 
 /-- The workload as seen by one resource: only the units that occupy it. -/
 def on (uses : υ → Bool) (w : Workload υ) : Workload υ :=
-  w.map fun (share, path) => (share, path.filter uses)
+  ⟨w.cases.map fun (share, path) => (share, path.filter uses), by simpa [Function.comp_def] using w.shares⟩
 
 end Workload
 
@@ -75,21 +88,24 @@ namespace Resource
 def demand (r : Resource υ) (price : Prices υ) (w : Workload υ) : Nat :=
   (w.on r.uses).mean price
 
-/-- Whether the resource keeps up with `rate` requests per second: it cannot
-be busy more than all of the time. Holds for any arrival pattern. -/
+/-- Whether the resource keeps up with `rate` requests per second: it must
+have some of its time to spare, since one busy all of the time builds a queue
+that never drains. Holds for any arrival pattern. -/
 def sustains (r : Resource υ) (price : Prices υ) (w : Workload υ) (rate : Nat) : Bool :=
-  rate * r.demand price w ≤ r.servers * 1000000000
+  rate * r.demand price w < r.servers * 1000000000
 
 /-- The highest rate the resource sustains; `none` if no request uses it. -/
 def capacity (r : Resource υ) (price : Prices υ) (w : Workload υ) : Option Nat :=
   match r.demand price w with
   | 0 => none
-  | demand => some (r.servers * 1000000000 / demand)
+  | demand => some ((r.servers * 1000000000 - 1) / demand)
 
 /-- Mean time in the resource at `rate`, waiting included; `none` once it is
 saturated. Assumes requests arrive independently at random, and applies the
 single-server queueing formula at the resource's utilisation: exact for one
-server, pessimistic for several. -/
+server whose service times are exponentially distributed, and under that
+assumption pessimistic for several. Service times that vary less wait less
+than this, ones that vary more wait longer. -/
 def queued (r : Resource υ) (price : Prices υ) (w : Workload υ) (rate : Nat) : Option Nat :=
   let demand := r.demand price w
   let busy := rate * demand
