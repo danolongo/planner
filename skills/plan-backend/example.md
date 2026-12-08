@@ -1,9 +1,9 @@
 # Worked example: an idempotent order service
 
 A complete plan to imitate, file by file. It was built and measured; what the
-measurements showed is in `${CLAUDE_PLUGIN_ROOT}/docs/examples/`. The listings
-are copies of files that built and ran, but nothing checks them here, so
-trust the Lean compiler over this page where they disagree.
+measurements showed is in `${CLAUDE_PLUGIN_ROOT}/docs/examples/`.
+`tests/test_example.py` builds the listings under `plan/model/` against the
+core, runs the report and checks it against the verdicts shown here.
 
 The brief: `PUT /orders/{key}` must create exactly one order however often
 it is retried, and the user wants the 99th-percentile latency under 20 ms at
@@ -13,6 +13,9 @@ it is retried, and the user wants the 99th-percentile latency under 20 ms at
 
 ```toml
 # Agreed with the user during the grill phase.
+
+# The faults the system must survive, by the names the model gives their actions.
+faults = ["crash", "lost answer", "cache emptied"]
 
 [metric]
 objective = "latency"
@@ -57,7 +60,8 @@ A model that depends on the data reads it from a `[data]` table, for example
 Must be survived: the server killed at any instant; an answer lost after the
 order was stored, so that the client retries; Redis emptied.
 Out of scope: Postgres restarting or losing data.
-In the model: all three that must be survived.
+In the model: all three, as the actions `crash`, `lost answer` and
+`cache emptied`.
 
 ## Promises the proof does not cover
 None: every request is answered in one step.
@@ -92,6 +96,8 @@ The core is reached through a link made with
 ```toml
 name = "model"
 defaultTargets = ["model"]
+# A `sorry` anywhere fails the build.
+leanOptions = { warningAsError = true }
 
 [[require]]
 name = "planner"
@@ -115,13 +121,13 @@ import Planner.Core
 import Planner.Metric
 
 /-!
-The idempotent write path of an order service: `POST /orders` carrying an
-idempotency key must create exactly one order however often it is retried.
+The idempotent write path of an order service: `PUT /orders/{key}` must
+create exactly one order however often it is retried.
 
-The model follows a single key, since keys do not interact. Every handler step
-is one atomic operation against a store, and the scheduler may interleave any
-number of requests for that key. A request that is never scheduled again is a
-crashed one, so crash faults and client retries are both already covered.
+The model follows a single key, since keys do not interact. Requests for it
+arrive at any time, the first and retries alike, and every handler step is one
+atomic operation against a store; the scheduler interleaves the steps of every
+request in flight. The faults the contract agrees on are actions of their own.
 -/
 namespace OrderService
 open Planner
@@ -133,7 +139,7 @@ inductive Design
   | upsert
   /-- `upsert` behind a read-through cache of completed keys. -/
   | cacheFirst
-  /-- Claim the key in the cache with `SETNX`, then `INSERT`. -/
+  /-- Claim the key in the cache with `SET … NX GET`, then `INSERT`. -/
   | cacheArbiter
   deriving DecidableEq, Repr
 
@@ -152,78 +158,180 @@ inductive Op
   | redisSet
   deriving DecidableEq, Repr
 
-def Op.all : List Op := [.http, .pgRead, .pgCommit, .pgConflict, .redisGet, .redisSet]
+instance : Units Op where
+  all := [.http, .pgRead, .pgCommit, .pgConflict, .redisGet, .redisSet]
+  complete u := by cases u <;> decide
 
 /-- Where a request handler is in its design's sequence of operations. -/
 inductive Pc
   | start | absent | conflict | miss | claimed | stored | done
-  deriving DecidableEq, Repr
+  deriving DecidableEq, Hashable, Repr
+
+/-- A request in flight, and the id of the order it will answer with once it
+knows it. -/
+structure Request where
+  pc : Pc := .start
+  id : Nat := 0
+  deriving DecidableEq, Hashable
+
+/-- What the stores hold for the key. -/
+structure Store where
+  /-- Order rows for the key, whose ids are `1` to `orders`, oldest first. -/
+  orders : Nat := 0
+  /-- The order id the cache holds for the key. -/
+  cached : Option Nat := none
+  deriving DecidableEq, Hashable
 
 structure State where
-  /-- Order rows that exist for the key. -/
-  orders : Nat := 0
-  cached : Bool := false
-  /-- Some client has been told its order was placed. -/
-  acked : Bool := false
-  pc : Nat → Pc := fun _ => .start
+  store : Store := {}
+  inFlight : List Request := []
+  /-- The ids answers have shown. -/
+  shown : List Nat := []
+  deriving DecidableEq, Hashable
 
-/-- One atomic store operation of a handler: where it goes next, which
-operation it performed, and its effect on the stores. -/
-def handler : Design → Pc → State → Option (Pc × Op × State)
-  | .checkThenInsert, .start, s =>
-    some (if s.orders = 0 then .absent else .done, .pgRead, s)
-  | .checkThenInsert, .absent, s =>
-    some (.done, .pgCommit, { s with orders := s.orders + 1 })
-  | .upsert, .start, s =>
-    some (if s.orders = 0 then (.done, .pgCommit, { s with orders := 1 })
-      else (.conflict, .pgConflict, s))
-  | .upsert, .conflict, s => some (.done, .pgRead, s)
-  | .cacheFirst, .start, s =>
-    some (if s.cached then .done else .miss, .redisGet, s)
-  | .cacheFirst, .miss, s =>
-    some (if s.orders = 0 then (.stored, .pgCommit, { s with orders := 1 })
-      else (.conflict, .pgConflict, s))
-  | .cacheFirst, .conflict, s => some (.stored, .pgRead, s)
-  | .cacheFirst, .stored, s => some (.done, .redisSet, { s with cached := true })
-  | .cacheArbiter, .start, s =>
-    some (if s.cached then .done else .claimed, .redisSet, { s with cached := true })
-  | .cacheArbiter, .claimed, s =>
-    some (.done, .pgCommit, { s with orders := s.orders + 1 })
+/-- One atomic store operation of a handler: the request after it, the
+operation it performed, and the stores after it. A read by key finds the
+oldest row, id `1`; a commit adds the row `orders + 1`. -/
+def handler : Design → Request → Store → Option (Request × Op × Store)
+  | .checkThenInsert, ⟨.start, _⟩, s =>
+    some (if s.orders = 0 then ⟨.absent, 0⟩ else ⟨.done, 1⟩, .pgRead, s)
+  | .checkThenInsert, ⟨.absent, _⟩, s =>
+    some (⟨.done, s.orders + 1⟩, .pgCommit, { s with orders := s.orders + 1 })
+  | .upsert, ⟨.start, _⟩, s =>
+    some (if s.orders = 0 then (⟨.done, 1⟩, .pgCommit, { s with orders := 1 })
+      else (⟨.conflict, 0⟩, .pgConflict, s))
+  | .upsert, ⟨.conflict, _⟩, s => some (⟨.done, 1⟩, .pgRead, s)
+  | .cacheFirst, ⟨.start, _⟩, s =>
+    some ((s.cached.map (⟨.done, ·⟩)).getD ⟨.miss, 0⟩, .redisGet, s)
+  | .cacheFirst, ⟨.miss, _⟩, s =>
+    some (if s.orders = 0 then (⟨.stored, 1⟩, .pgCommit, { s with orders := 1 })
+      else (⟨.conflict, 0⟩, .pgConflict, s))
+  | .cacheFirst, ⟨.conflict, _⟩, s => some (⟨.stored, 1⟩, .pgRead, s)
+  | .cacheFirst, ⟨.stored, id⟩, s => some (⟨.done, id⟩, .redisSet, { s with cached := id })
+  | .cacheArbiter, ⟨.start, _⟩, s =>
+    some <| match s.cached with
+      | some id => (⟨.done, id⟩, .redisSet, s)
+      | none => (⟨.claimed, s.orders + 1⟩, .redisSet, { s with cached := some (s.orders + 1) })
+  | .cacheArbiter, ⟨.claimed, id⟩, s =>
+    some (⟨.done, id⟩, .pgCommit, { s with orders := s.orders + 1 })
   | _, _, _ => none
 
-/-- Action `i` lets request `i` perform its next operation. -/
-def system (d : Design) : System State Nat where
-  init := {}
-  step s i := (handler d (s.pc i) s).map fun (pc, _, s') =>
-    { s' with pc := fun j => if j = i then pc else s.pc j, acked := s.acked || pc == .done }
+inductive Action
+  /-- A request for the key arrives: the first, or a client's retry. -/
+  | arrive
+  /-- Request `i` in flight performs its next operation, or answers if it is done. -/
+  | advance (i : Nat)
+  /-- The server is killed: every request in flight is gone. -/
+  | crash
+  /-- The answers of the requests that are done are lost, and their clients retry. -/
+  | loseAnswers
+  /-- The cache is emptied. -/
+  | flushCache
+  deriving Repr
 
-/-- At most one order exists, and it exists if any client was told so. -/
-def Safe (s : State) : Prop := s.orders ≤ 1 ∧ (s.acked → s.orders = 1)
+def system (d : Design) : System State Action where
+  init := {}
+  step s
+    | .arrive => some { s with inFlight := s.inFlight ++ [{}] }
+    | .advance i => s.inFlight[i]?.bind fun r =>
+      if r.pc = .done then
+        some { s with inFlight := s.inFlight.eraseIdx i, shown := s.shown.insert r.id }
+      else (handler d r s.store).map fun (r', _, store) =>
+        { s with store, inFlight := s.inFlight.set i r' }
+    | .crash => some { s with inFlight := [] }
+    | .loseAnswers =>
+      some { s with inFlight := s.inFlight.map fun r => if r.pc = .done then {} else r }
+    | .flushCache => some { s with store.cached := none }
+
+/-- The contract's invariants: a key has at most one order, every answer shows
+the same order, and an order that was answered is stored. -/
+def Safe (s : State) : Prop :=
+  s.store.orders ≤ 1 ∧ (∀ x ∈ s.shown, ∀ y ∈ s.shown, x = y) ∧
+    ∀ x ∈ s.shown, 0 < x ∧ x ≤ s.store.orders
 
 instance : DecidablePred Safe := fun _ => inferInstanceAs (Decidable (_ ∧ _))
 
+/-- The faults the contract puts in the model, by the names in the requirements. -/
+def faults : List (String × Action) :=
+  [("crash", .crash), ("lost answer", .loseAnswers), ("cache emptied", .flushCache)]
+
+def model (d : Design) : Model State Action where
+  system := system d
+  moves s := .arrive :: (List.range s.inFlight.length).map .advance
+  faults := faults
+  ok s := decide (Safe s)
+  done s := !s.shown.isEmpty
+
 /-! ## Correctness -/
 
-/-- The designs proven safe below. -/
-def verified : List Design := [.upsert, .cacheFirst]
+/-- What a request's progress implies about the stores. -/
+private def Good (orders : Nat) (r : Request) : Prop :=
+  (r.pc = .conflict → orders = 1) ∧ (r.pc = .stored ∨ r.pc = .done → r.id = 1 ∧ orders = 1)
+
+private theorem Good.mono {o o' : Nat} {r : Request} (h : Good o r) (le : o ≤ o') (le' : o' ≤ 1) :
+    Good o' r :=
+  ⟨fun hc => by have := h.1 hc; omega, fun hs => ⟨(h.2 hs).1, by have := (h.2 hs).2; omega⟩⟩
 
 /-- `Safe`, strengthened until every step preserves it. -/
 private def Inv (s : State) : Prop :=
-  s.orders ≤ 1 ∧ (s.acked → s.orders = 1) ∧ (s.cached → s.orders = 1) ∧
-    ∀ i, s.pc i = .conflict ∨ s.pc i = .stored ∨ s.pc i = .done → s.orders = 1
+  s.store.orders ≤ 1 ∧ (∀ x ∈ s.store.cached, x = 1 ∧ s.store.orders = 1) ∧
+    (∀ x ∈ s.shown, x = 1 ∧ s.store.orders = 1) ∧ ∀ r ∈ s.inFlight, Good s.store.orders r
 
-theorem safe {d : Design} (hd : d ∈ verified) :
-    ∀ s, (system d).Reachable s → Safe s := by
-  suffices ∀ s, (system d).Reachable s → Inv s from fun s h => ⟨(this s h).1, (this s h).2.1⟩
-  apply System.invariant
-  · simp [Inv, system]
-  · intro s i s' ⟨h1, h2, h3, h4⟩ hstep
-    have h4i := h4 i
-    simp only [verified, List.mem_cons, List.not_mem_nil, or_false] at hd
-    by_cases ho : s.orders = 0 <;> by_cases hc : s.cached = true <;>
-      rcases hd with rfl | rfl <;> cases hpc : s.pc i <;>
-      simp [system, handler, hpc, ho, hc] at hstep h4i <;> subst hstep <;>
-      refine ⟨?_, ?_, ?_, fun j => ?_⟩ <;> (try by_cases hj : j = i) <;> simp_all <;> omega
+private theorem handler_inv {d : Design} {r r' : Request} {s s' : Store} {op : Op}
+    (hd : d = .upsert ∨ d = .cacheFirst) (h : handler d r s = some (r', op, s'))
+    (h1 : s.orders ≤ 1) (h2 : ∀ x ∈ s.cached, x = 1 ∧ s.orders = 1) (h3 : Good s.orders r) :
+    s.orders ≤ s'.orders ∧ s'.orders ≤ 1 ∧ (∀ x ∈ s'.cached, x = 1 ∧ s'.orders = 1) ∧
+      Good s'.orders r' := by
+  obtain ⟨pc, id⟩ := r
+  obtain ⟨orders, cached⟩ := s
+  rcases hd with rfl | rfl <;> cases pc <;> cases cached <;> by_cases ho : orders = 0 <;>
+    simp_all [handler, Good] <;> obtain ⟨rfl, -, rfl⟩ := h <;> simp_all <;> omega
+
+theorem safe {d : Design} (hd : d = .upsert ∨ d = .cacheFirst) : (model d).Safe := by
+  suffices ∀ s, (system d).Reachable s → Inv s by
+    intro s hs
+    obtain ⟨h1, -, h3, -⟩ := this s hs
+    exact decide_eq_true ⟨h1, fun x hx y hy => by rw [(h3 x hx).1, (h3 y hy).1],
+      fun x hx => by have := h3 x hx; omega⟩
+  refine (system d).invariant Inv (by simp [Inv, system]) ?_
+  intro s a s' ⟨h1, h2, h3, h4⟩ hstep
+  cases a with
+  | arrive =>
+    simp only [system, Option.some.injEq] at hstep; subst hstep
+    refine ⟨h1, h2, h3, fun r hr => ?_⟩
+    simp only [List.mem_append, List.mem_singleton] at hr
+    rcases hr with hr | rfl
+    · exact h4 r hr
+    · simp [Good]
+  | advance i =>
+    obtain ⟨r, hr, hstep⟩ := Option.bind_eq_some_iff.mp hstep
+    have hg := h4 r (List.mem_of_getElem? hr)
+    split at hstep
+    · simp only [Option.some.injEq] at hstep; subst hstep
+      refine ⟨h1, h2, fun x hx => ?_, fun q hq => h4 q (List.mem_of_mem_eraseIdx hq)⟩
+      rcases List.mem_insert_iff.mp hx with rfl | hx
+      · exact hg.2 (.inr ‹_›)
+      · exact h3 x hx
+    · obtain ⟨⟨r', op, store⟩, hh, rfl⟩ := Option.map_eq_some_iff.mp hstep
+      obtain ⟨le, h1', h2', hg'⟩ := handler_inv hd hh h1 h2 hg
+      refine ⟨h1', h2', fun x hx => ⟨(h3 x hx).1, by have := (h3 x hx).2; dsimp only; omega⟩, fun q hq => ?_⟩
+      rcases List.mem_or_eq_of_mem_set hq with hq | rfl
+      · exact (h4 q hq).mono le h1'
+      · exact hg'
+  | crash =>
+    simp only [system, Option.some.injEq] at hstep; subst hstep
+    exact ⟨h1, h2, h3, by simp⟩
+  | loseAnswers =>
+    simp only [system, Option.some.injEq] at hstep; subst hstep
+    refine ⟨h1, h2, h3, fun r hr => ?_⟩
+    simp only [List.mem_map] at hr
+    obtain ⟨r, hr, rfl⟩ := hr
+    split
+    · simp [Good]
+    · exact h4 r hr
+  | flushCache =>
+    simp only [system, Option.some.injEq] at hstep; subst hstep
+    exact ⟨h1, by simp, h3, h4⟩
 
 /-! ## Cost -/
 
@@ -232,28 +340,29 @@ def Pc.remaining : Pc → Nat
   | .start => 4 | .miss => 3 | .conflict => 2 | .absent | .claimed | .stored => 1 | .done => 0
 
 /-- Under any interleaving a request performs at most four operations. -/
-theorem handler_progress {d pc s pc' c s'} (h : handler d pc s = some (pc', c, s')) :
-    pc'.remaining < pc.remaining := by
-  by_cases ho : s.orders = 0 <;> by_cases hc : s.cached = true <;>
+theorem handler_progress {d : Design} {r r' : Request} {s s' : Store} {op : Op}
+    (h : handler d r s = some (r', op, s')) : r'.pc.remaining < r.pc.remaining := by
+  obtain ⟨pc, id⟩ := r
+  by_cases ho : s.orders = 0 <;> cases hc : s.cached <;>
     cases d <;> cases pc <;> simp [handler, ho, hc] at h <;>
     obtain ⟨rfl, -, -⟩ := h <;> simp [Pc.remaining]
 
-/-- The store operations of one request served with no other in flight. -/
-def serve (d : Design) (s : State) : Nat → Path Op × State
+/-- The operations of one request served with no other in flight, and the
+stores it leaves behind. -/
+def serve (d : Design) (r : Request) (s : Store) : Nat → Path Op × Store
   | 0 => ([], s)
   | fuel + 1 =>
-    match handler d (s.pc 0) s with
+    match handler d r s with
     | none => ([], s)
-    | some (pc, op, s') =>
-      let (rest, final) := serve d { s' with pc := fun _ => pc } fuel
+    | some (r', op, s') =>
+      let (rest, final) := serve d r' s' fuel
       (op :: rest, final)
 
 /-- The first request for a key. -/
-def freshPath (d : Design) : Path Op := .http :: (serve d {} 4).1
+def freshPath (d : Design) : Path Op := .http :: (serve d {} {} 4).1
 
 /-- A retry once the first request has completed. -/
-def duplicatePath (d : Design) : Path Op :=
-  .http :: (serve d { (serve d {} 4).2 with pc := fun _ => .start } 4).1
+def duplicatePath (d : Design) : Path Op := .http :: (serve d {} (serve d {} {} 4).2 4).1
 
 /-- On any hardware, a first request costs the cached design at least what it
 costs the plain one: the cache can only pay for itself on retries. -/
@@ -264,18 +373,24 @@ theorem fresh_upsert_le_cacheFirst (price : Prices Op) :
 end OrderService
 ```
 
-Running the model with no argument printed:
+Running the model with the requirements printed:
 
 | Design | Verdict | First request | Retry |
 |---|---|---|---|
-| `checkThenInsert` | refuted by `[0, 1, 0, 1]`: both requests read "absent", both insert | | |
+| `checkThenInsert` | refuted by two arrivals, then steps of requests `0, 1, 0, 1`: both read "absent", both insert | | |
 | `upsert` | proven | `http, pgCommit` | `http, pgConflict, pgRead` |
 | `cacheFirst` | proven | `http, redisGet, pgCommit, redisSet` | `http, redisGet` |
-| `cacheArbiter` | refuted by `[0, 1]`: a retry is acknowledged before the order exists | | |
+| `cacheArbiter` | refuted by two arrivals, then steps of requests `0, 1, 1`: the second finds the first's claim and answers with an order that is not stored | | |
+
+The search the core runs explored its budget of states for the two proven
+designs without closing: requests can keep arriving, so the space has no end.
+That is why the verdict rests on the theorem, not on the search.
 
 ## `plan/model/Main.lean`
 
-The executable: the report, `predict` and `check`.
+The executable: the report and `predict`. It reads one line of JSON on
+standard input: `{"requirements": …}` for the report, the question
+`planner.rank` asks for `predict`.
 
 ```lean
 import Planner.Interface
@@ -283,55 +398,55 @@ import OrderService
 
 open Lean Planner OrderService
 
-deriving instance ToJson for Op, Design
+deriving instance ToJson for Op, Design, Action
 
-/-- What the stress test saw for one idempotency key. -/
-structure Observation where
-  key : String
-  orders : Nat
-  acked : Bool
-  deriving FromJson
+def designs : List Design := [.checkThenInsert, .upsert, .cacheFirst, .cacheArbiter]
 
-/-- Every design's verdict, and the path each case of the workload takes. -/
-def report : IO Unit :=
-  let designs := [Design.checkThenInsert, .upsert, .cacheFirst, .cacheArbiter]
+/-- The safety proof of each design that has one. -/
+def proofs : (d : Design) → Option (Proof (model d).Safe)
+  | .upsert => some (proof% safe (.inl rfl))
+  | .cacheFirst => some (proof% safe (.inr rfl))
+  | _ => none
+
+/-- One line of JSON holding the user's `requirements`, and for `predict` the
+probe's `prices`. -/
+def input : IO Json := do IO.ofExcept (Json.parse (← (← IO.getStdin).getLine))
+
+/-- Every design's verdict, and the path each case of the workload takes.
+Fails if the requirements agree on a fault the model has no action for. -/
+def report : IO Unit := do
+  let input ← input
+  IO.ofExcept <| designs.forM fun d => (model d).declares input
   IO.println <| toJson <| designs.map fun d => Json.mkObj [
     ("design", toJson d),
-    ("verdict", toJson <| (system d).verdict (decide (d ∈ verified)) [0, 1] (decide <| Safe ·) 6),
+    ("verdict", toJson ((model d).verdict (proofs d))),
     ("paths", Json.mkObj [
       ("fresh", toJson (freshPath d)), ("duplicate", toJson (duplicatePath d))])]
 
 /-- Rank the proven designs for the user's metric, a latency percentile under
 a workload of first requests and retries. Requests are sequential store
 operations with no shared hot row, so two rules apply: the workload mean, and
-for the tail the slowest case at 99th-percentile prices. Reads one line of
-JSON holding the probe's `prices` and the user's `requirements`. -/
+for the tail an estimate, the slowest case at 99th-percentile prices, shown
+beside the target for the measurement to check. -/
 def predict : IO Unit := do
-  let input ← IO.ofExcept (Json.parse (← (← IO.getStdin).getLine))
-  let rows ← IO.ofExcept do
+  let input ← input
+  let proven := designs.filter fun d => (model d).verdict (proofs d) matches .proven _
+  let (target, rows) ← IO.ofExcept do
     let prices ← input.getObjVal? "prices"
-    let mean ← Prices.ofJson Op.all "mean" prices
-    let p99 ← Prices.ofJson Op.all "p99" prices
-    let target ← need input ["requirements", "metric", "target"] 1e9
+    let mean ← Prices.ofJson "mean" prices
+    let p99 ← Prices.ofJson "p99" prices
     let fresh ← need input ["requirements", "workload", "fresh"] 1000
     let duplicate ← need input ["requirements", "workload", "duplicate"] 1000
-    pure <| verified.map fun d =>
-      let workload : Workload Op := [(fresh, freshPath d), (duplicate, duplicatePath d)]
-      (workload.worst p99, workload.mean mean, target, d)
-  IO.println <| toJson <| (rows.mergeSort (·.1 ≤ ·.1)).map fun (tail, mean, target, d) =>
-    Json.mkObj [("design", toJson d), ("meanNs", mean), ("p99BoundNs", tail),
-      ("targetNs", target), ("meetsTarget", decide (tail ≤ target))]
-
-/-- Read observations as one line of JSON; print the keys that violate `Safe`. -/
-def check : IO Unit := do
-  let line ← (← IO.getStdin).getLine
-  let observations : Array Observation ← IO.ofExcept (Json.parse line >>= fromJson?)
-  IO.println <| toJson <| observations.filterMap fun o =>
-    if Safe { orders := o.orders, acked := o.acked } then none else some o.key
+    let rows ← proven.mapM fun d => do
+      let workload ← Workload.of [(fresh, freshPath d), (duplicate, duplicatePath d)]
+      pure (workload.worst p99, workload.mean mean, d)
+    pure ((← need input ["requirements", "metric", "target"] 1e9), rows)
+  IO.println <| toJson <| (rows.mergeSort (·.1 ≤ ·.1)).map fun (tail, mean, d) =>
+    Json.mkObj [("design", toJson d), ("meanNs", mean), ("p99EstimateNs", tail),
+      ("targetNs", target)]
 
 def main : List String → IO Unit
   | ["predict"] => predict
-  | ["check"] => check
   | _ => report
 ```
 
@@ -339,7 +454,8 @@ def main : List String → IO Unit
 
 The order service's rules need none. A model whose resources depend on them
 takes them as arguments and reads them in `predict`, as this throughput model
-of an inventory service did:
+of an inventory service did. Its metric is a rate, so `sustains` decides
+whether a design meets the target:
 
 ```lean
 /-- What requests queue for when the backend shares a machine of `cores`
@@ -360,20 +476,21 @@ def resources (cores hotItems : Nat) : List (Resource Op) := [
   { name := "cores", servers := cores, uses := fun _ => true }]
 
 def predict : IO Unit := do
-  let input ← IO.ofExcept (Json.parse (← (← IO.getStdin).getLine))
+  let input ← input
+  let proven := designs.filter fun d => (model d).verdict (proofs d) matches .proven _
   let rows ← IO.ofExcept do
-    let price ← input.getObjVal? "prices" >>= Prices.ofJson Op.all "mean"
+    let price ← input.getObjVal? "prices" >>= Prices.ofJson "mean"
     let target ← need input ["requirements", "metric", "target"]
     let applied ← need input ["requirements", "load", "rate"]
     let available ← need input ["requirements", "workload", "available"] 1000
     let soldOut ← need input ["requirements", "workload", "soldOut"] 1000
     let resources :=
       resources (← need input ["machine", "cores"]) (← need input ["requirements", "data", "hot_items"])
-    pure <| verified.map fun d =>
-      let workload : Workload Op := [(available, availablePath d), (soldOut, soldOutPath d)]
+    proven.mapM fun d => do
+      let workload ← Workload.of [(available, availablePath d), (soldOut, soldOutPath d)]
       let capacities := resources.filterMap fun r => (r.name, ·) <$> r.capacity price workload
       let capacity := (capacities.map (·.2)).min?.getD 0
-      (capacity, Json.mkObj [("design", toJson d),
+      pure (capacity, Json.mkObj [("design", toJson d),
         ("resourcesPerSecond", Json.mkObj (capacities.map fun (name, rate) => (name, toJson rate))),
         ("capacityPerSecond", toJson capacity),
         ("sustainedPerSecond", toJson (min applied capacity)),
@@ -459,12 +576,9 @@ func main() {
 # How a submitted backend is built and started. It must listen on $PORT,
 # answer GET /health once it is ready, use the Postgres database at
 # $DATABASE_URL and the Redis at $REDIS_URL, and keep its orders in a table
-# `orders` with a column `idempotency_key`.
+# `orders` with columns `idempotency_key` and `id`, the id its answers show.
 build = ["go", "build", "-o", "server", "."]
 start = ["./server"]
-
-# Checks observations against the invariant proven in the Lean model.
-oracle = ["lake", "-d", "../model", "exe", "model", "check"]
 
 # The builder gets the verdict of these, never their text or their traces.
 hidden = ["test_stress.py"]
@@ -475,7 +589,7 @@ requires = ["httpx", "psycopg[binary]"]
 
 ## `plan/suite/conftest.py`
 
-The plugin gives a suite `suite`, `requirements`, `build` and `oracle`.
+The plugin gives a suite `suite`, `requirements` and `build`.
 Everything that knows this is an HTTP service in front of Postgres is here.
 It needs `$POSTGRES` and `$REDIS`, the URIs the recipes also use.
 
@@ -597,6 +711,8 @@ def test_a_key_always_maps_to_its_own_order(backend, keys):
 ## `plan/suite/test_stress.py`
 
 ```python
+import base64
+import json
 import random
 import time
 
@@ -607,7 +723,7 @@ def put(key):
     return ("PUT", f"/orders/{key}", BODY)
 
 
-def test_races_and_a_crash_never_break_the_invariant(backend, attack, database, oracle):
+def test_races_and_a_crash_never_break_the_invariants(backend, attack, database):
     """Eight simultaneous requests per key, with the backend killed mid-run."""
     keys = [f"race-{i // 8}" for i in range(16_000)]
 
@@ -616,13 +732,19 @@ def test_races_and_a_crash_never_break_the_invariant(backend, attack, database, 
         backend.restart()
 
     results, _ = attack([put(key) for key in keys], rate=4000, during=crash)
-    acked = {r["url"].rsplit("/", 1)[1] for r in results if 200 <= r["code"] < 300}
-    rows = dict(database.execute(
-        "SELECT idempotency_key, count(*) FROM orders"
-        " WHERE idempotency_key LIKE 'race-%' GROUP BY 1"))
-    assert acked, "no request succeeded"
-    assert oracle([{"key": key, "orders": rows.get(key, 0), "acked": key in acked}
-                   for key in set(keys)]) == []
+    shown = {}
+    for r in results:
+        if 200 <= r["code"] < 300:
+            key = r["url"].rsplit("/", 1)[1]
+            shown.setdefault(key, set()).add(json.loads(base64.b64decode(r["body"]))["id"])
+    stored = {}
+    for key, order in database.execute(
+            "SELECT idempotency_key, id FROM orders WHERE idempotency_key LIKE 'race-%'"):
+        stored.setdefault(key, set()).add(order)
+    assert shown, "no request succeeded"
+    assert all(len(orders) == 1 for orders in stored.values()), "a key has two orders"
+    assert all(len(ids) == 1 for ids in shown.values()), "answers for a key show different orders"
+    assert all(ids <= stored.get(key, set()) for key, ids in shown.items()), "an answered order is not stored"
 
 
 def test_meets_the_metric_under_the_agreed_load(backend, attack, requirements, record_property):
