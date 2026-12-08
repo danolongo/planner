@@ -1,24 +1,26 @@
 """The user's requirements as the sealed test suites read them."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, PositiveFloat, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt
 
 
 class Metric(BaseModel):
     """What the user asked the system to be best at."""
 
     objective: Literal["latency", "throughput"]
-    percentile: Literal["mean", "p50", "p99"] = "mean"
+    # `mean`, or a percentile such as `p50`, `p99` or `p99.9`.
+    percentile: Annotated[str, Field(pattern=r"^(mean|p\d{1,2}(\.\d+)?)$")] = "mean"
     # Seconds for latency, requests per second for throughput.
     target: PositiveFloat | None = None
 
     def met_by(self, measured: dict[str, float]) -> bool:
+        """Whether the measurement meets the target; one that lacks the figure does not."""
         if self.target is None:
             return True
         if self.objective == "throughput":
-            return measured["throughput"] >= self.target
-        return measured[self.percentile] <= self.target
+            return measured.get("throughput", 0) >= self.target
+        return measured.get(self.percentile, float("inf")) <= self.target
 
 
 class Load(BaseModel):
@@ -46,3 +48,5 @@ class Requirements(Scenario):
     bounds: dict[str, PositiveFloat] = {}
     # Further loads with their own metric, by name, e.g. a nightly batch beside the daily traffic.
     scenarios: dict[str, Scenario] = {}
+    # The faults the plan agreed to survive, by name; the model must contain each.
+    faults: list[str] = []
