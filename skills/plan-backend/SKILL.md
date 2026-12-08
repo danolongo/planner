@@ -106,7 +106,8 @@ path = ".planner"
 
 Model the system as the example does: a state, one atomic operation per
 handler step, an interleaving scheduler, the invariants as a decidable `Safe`,
-and at least three candidate designs including the obvious naive one.
+and as candidates the obvious design and each design that genuinely differs
+from it, each a `Planner.Model`.
 
 The model declares its own **units**: the operations its designs perform that
 take time worth counting. Nothing in the core names a technology, so choose
@@ -114,16 +115,10 @@ units for this system, reading [units.md](units.md) for how to choose them and
 for worked examples. Each handler step performs one unit, and each case of the
 workload is the path of units a request takes.
 
-Name the executable `model`. It must behave as the example's `Main.lean` does:
-
-- with no argument it prints every design's `verdict` and paths. A verdict is
-  one of three: proven, refuted with its counterexample, or unsettled, which
-  means no theorem covers the design and the search found nothing within the
-  depth it was given;
-- with `predict` it reads the prices, the requirements and the target
-  machine's facts, and prints the proven designs ranked for the user's
-  metric, each with whether it meets the target;
-- with `check` it reads observations and prints those that violate `Safe`.
+Name the executable `model`. Like the example's `Main.lean`, it reads one
+line of JSON: with no argument the requirements, printing every design's
+verdict and paths; with `predict` also the prices and the target machine's
+facts, printing the proven designs ranked for the user's metric.
 
 A model assumes nothing about the machine or the data. Whatever a design
 depends on, such as the number of cores or of hot keys, it reads with `need`
@@ -136,10 +131,10 @@ and add it to `plan/machines.toml`; do not guess it.
 **Faults, time and background work are actions.** The scheduler interleaves
 handler steps; add to it everything else that can happen between two steps:
 
-- every fault the user said must be survived, as an action that may fire at
-  any point: a crash loses whatever lives only in the process, an emptied
-  store loses what it held, a lost answer leaves the work done and enables the
-  client's retry. A fault acts on everything the medium holds, not only on
+- every fault the user said must be survived, as an action in the model's
+  `faults` under the name the requirements give it: a crash loses whatever
+  lives only in the process, an emptied store loses what it held, a lost
+  answer leaves the work done and enables the client's retry. A fault acts on everything the medium holds, not only on
   what the design last put there: where a design reuses space, a slot or a
   name, what was there before is still there after the fault, and the state
   must carry it;
@@ -152,35 +147,40 @@ handler steps; add to it everything else that can happen between two steps:
   second), that is a timing assumption: state it in `plan/contract.md`, and
   the suite must test it.
 
-A fault that is missing from the model is a fault nothing was proven about.
-List in `plan/contract.md` which of the agreed faults the model contains.
-
 The core proves safety only. For each promise about what eventually happens,
 say in `plan/contract.md` that it is not proven and how the suite checks it.
 
-Rules:
+What the core enforces:
 
-- `lake build` must pass with no `sorry` and no added axioms.
-- A design is proven only if it is in the list the safety theorem covers.
-- A search that finds nothing proves nothing, and its depth is a choice. Every
-  design must end proven or refuted. One that is unsettled is unfinished:
-  search deeper, or prove it. Whenever the model gains a step or an action,
-  the shortest counterexamples get longer, so search deeper again. An
-  unsettled design is never shown to the user as safe and never ranked.
-- Never weaken an invariant to get a proof through. If you cannot prove a
-  design, report it as unsettled.
-- Where one design's path is contained in another's, prove it with
-  `Path.time_le_of_sublist`: that ranking holds on any hardware.
+- A design is proven only through `proof% h`, where `h` proves its `Safe`;
+  the build fails if `h` rests on `sorry` or an axiom beyond Lean's own
+  three, and `warningAsError` in the lakefile fails it on any `sorry`.
+- The core searches each design breadth first, trying its `moves` and every
+  fault in each state, within a budget it fixes. The verdict is the first
+  that applies: refuted, with a shortest counterexample; vacuous, if no
+  explored state is `done`, so nothing ever completes; proven; unsettled,
+  with the states explored and whether the space closed. Only proven designs
+  are ranked; an unsettled one is unfinished.
+- The report fails naming each agreed fault missing from the model's `faults`.
 
-Every design is modelled with what sets it apart. Never record a design as
-proven because it "behaves as" another that is: if the two differed in
-nothing the model can see, the model is missing the state in which they
-differ, and that state is where the new design can fail.
+Never weaken an invariant to get a proof through; report the design as
+unsettled. Model each design with what sets it apart: if two designs differ
+in nothing the model can see, it is missing the state where they differ,
+which is where the new one can fail. Where one design's path is contained in
+another's, prove it with `Path.time_le_of_sublist`: that ranking holds on any
+hardware.
 
-Save the output as `plan/designs.json`, then explain it to the user in plain
-language: each invariant, each refuted design told as the story of its
-counterexample, and what was proven about the rest. Do not lead with Lean
-code; say where it is for anyone who wants to read it.
+Run the report with the requirements:
+
+```sh
+python3 -c 'import json, sys, tomllib; print(json.dumps({"requirements": tomllib.load(sys.stdin.buffer)}))' \
+  < plan/suite/requirements.toml | lake -d plan/model exe model > plan/designs.json
+```
+
+Then explain `plan/designs.json` to the user in plain language: each
+invariant, each refuted design told as the story of its counterexample, and
+what was proven about the rest. Do not lead with Lean code; say where it is
+for anyone who wants to read it.
 
 ## 3. Price and rank
 
@@ -192,7 +192,7 @@ metric, and say in its doc comment why they apply:
 | The metric is about | Rule |
 |---|---|
 | Mean latency | `Workload.mean` with mean prices |
-| A latency percentile, the median included | `Workload.worst` with prices at that percentile: the work itself, without waiting |
+| A latency percentile, the median included | `Workload.worst` with prices at that percentile: an estimate of the work itself, without waiting |
 | Whether a rate can be sustained | `Resource.sustains` for every resource requests queue for |
 | The highest sustainable rate | the smallest `Resource.capacity` |
 | Latency at a given rate, when a resource runs hot | add `Resource.queued` for that resource |
@@ -213,11 +213,13 @@ A percentile figure is an estimate, not a bound, at every percentile. It
 leaves out waiting, contention between requests and stalls of the machine.
 Call it an estimate when you report it, show the target beside it, and let
 the user judge the margin: how much room is enough is theirs to decide for
-this system. The build phase measures it; `docs/benchmark/` records how far
-earlier estimates were from their measurements.
+this system. `predict` never decides on it whether a design meets the target;
+a rule that holds for any arrival pattern, such as `Resource.sustains`, may.
+The build phase measures it; `docs/benchmark/` records how far earlier
+estimates were from their measurements.
 
-Hand `Prices.ofJson` only the units the proven designs perform, and price
-only those: a refuted design is never ranked, so its units need no recipe.
+`Prices.ofJson` fails on any unit of the model's `Units` the probe did not
+price, so every unit needs a recipe.
 
 **Price the units.** Write `plan/units.toml` with one recipe per unit, adapted
 from [units.md](units.md). Prices hold only for the machine they are measured
