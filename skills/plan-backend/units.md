@@ -1,10 +1,10 @@
 # Unit catalogue
 
 A unit is one kind of operation a design performs that takes time worth
-counting. The model declares the units; `plan/units.toml` gives each a recipe
-that measures it on the machine the probe runs on, which should be the
-deployment target whenever that can be reached. This catalogue is a
-set of worked recipes to choose from and adapt. It is not a list of what is
+counting. The model declares the units, every one listed in its `Units`
+instance; `plan/units.toml` gives each a recipe that measures it on the
+machine the probe runs on, which should be the deployment target whenever
+that can be reached. This catalogue is a set of worked recipes to choose from and adapt. It is not a list of what is
 allowed: a system built on anything else gets recipes written the same way.
 
 ## Choosing units
