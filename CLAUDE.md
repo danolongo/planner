@@ -22,7 +22,7 @@ Forward these rules verbatim to every subagent that writes code.
 ## Stack
 
 - Plugin glue, runner, probes, tests: Python.
-- Specs, invariants, cost model, trace oracle: Lean 4.
+- Specs, invariants, cost model: Lean 4.
 - Python orchestrates native measurement tools; it never sits in the
   measurement path itself.
 - A plan names its machines: `local`, detected, and the deployment targets,
@@ -40,7 +40,8 @@ Forward these rules verbatim to every subagent that writes code.
 - The repository holds no example code. `skills/plan-backend/example.md` is
   the worked example the skill imitates, and `docs/examples/` records the
   backends built with it and what they showed. Keep both current when the
-  core changes: nothing compiles the listings in `example.md`.
+  core changes: `tests/test_example.py` builds the model listings in
+  `example.md` against the core and checks the verdicts it claims.
 - Cloud sessions cannot reach `release.lean-lang.org`, so `elan` cannot install
   Lean there. Unpack the release archive from the `leanprover/lean4` GitHub
   releases instead and put its `bin` on the `PATH`.
