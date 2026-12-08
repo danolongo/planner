@@ -6,6 +6,13 @@ take time worth counting. The probe prices each unit on the target hardware,
 and the rules here combine those prices. Each rule states the assumption it
 rests on; a model uses the rules whose assumptions fit its system and metric.
 
+The rules are definitions, not theorems. Nothing here proves how fast a
+system is: a figure they give is an estimate that is as good as its
+assumptions and its prices, and the measurement is what checks it. The two
+theorems below are about the arithmetic of paths only: a path's time is the
+sum of its parts', and a path that performs a subset of another's units is no
+slower, at any prices.
+
 All times are in nanoseconds.
 -/
 namespace Planner
@@ -23,9 +30,10 @@ abbrev Prices (υ : Type) := υ → Nat
 abbrev Path (υ : Type) := List υ
 
 /-- Time to perform a path's units one after another. With mean prices this is
-exactly the mean. With 99th-percentile prices it bounds a lower percentile:
-of `n` units, at most `n` in a hundred requests have some unit slower than its
-99th percentile. -/
+the mean, if the units' means add up as the path does. With 99th-percentile
+prices it is an estimate: of `n` units, at most `n` in a hundred requests have
+some unit slower than its 99th percentile, an argument this file does not
+prove. -/
 def Path.time (price : Prices υ) (path : Path υ) : Nat := (path.map price).sum
 
 theorem Path.time_append (price : Prices υ) (a b : Path υ) :
@@ -59,12 +67,11 @@ nothing about a percentile, which the rare slow case decides. -/
 def mean (price : Prices υ) (w : Workload υ) : Nat :=
   (w.cases.map fun (share, path) => share * path.time price).sum / (w.cases.map (·.1)).sum
 
-/-- Time of the slowest case. No percentile of the workload exceeds the same
-percentile of its slowest case, so with percentile prices this bounds the tail
-of the work itself. It is not a bound on what a client sees: waiting for a
-resource, contention between requests and stalls of the machine come on top.
-It is an estimate at whatever percentile the prices are, to be checked against
-the measurement. -/
+/-- Time of the slowest case. Assumes no percentile of the workload exceeds
+the same percentile of its slowest case, so that with percentile prices this
+estimates the tail of the work itself. Waiting for a resource, contention
+between requests and stalls of the machine come on top. It is an estimate at
+whatever percentile the prices are, to be checked against the measurement. -/
 def worst (price : Prices υ) (w : Workload υ) : Nat :=
   (w.cases.map (·.2.time price)).foldr max 0
 
@@ -90,7 +97,9 @@ def demand (r : Resource υ) (price : Prices υ) (w : Workload υ) : Nat :=
 
 /-- Whether the resource keeps up with `rate` requests per second: it must
 have some of its time to spare, since one busy all of the time builds a queue
-that never drains. Holds for any arrival pattern. -/
+that never drains. A condition every arrival pattern needs, which assumes
+only that `demand` is the mean time a request occupies the resource; it says
+nothing about how long requests wait. -/
 def sustains (r : Resource υ) (price : Prices υ) (w : Workload υ) (rate : Nat) : Bool :=
   rate * r.demand price w < r.servers * 1000000000
 

@@ -109,9 +109,7 @@ Create a Lean project in `plan/model/` with its own copy of the core, so that
 the plan keeps the core it was proven against when the plugin updates:
 
 ```sh
-mkdir -p plan/model/core
-cp -r "${CLAUDE_PLUGIN_ROOT}"/lean/{Planner,Planner.lean,lakefile.toml,lake-manifest.json,lean-toolchain} plan/model/core/
-cp plan/model/core/lean-toolchain plan/model/
+PLANNER planner.rank copy plan/model
 ```
 
 ```toml
@@ -123,7 +121,9 @@ path = "core"
 Model the system as the example does: a state, one atomic operation per
 handler step, an interleaving scheduler, the invariants as a decidable `Safe`,
 and as candidates the obvious design and each design that genuinely differs
-from it, each a `Planner.Model`.
+from it, each a `Planner.Model`. What every design is judged by is one
+`Planner.Spec`: the invariant, given as `invariant% Safe`, the faults, and
+when a request has completed. A design cannot have an invariant of its own.
 
 The model declares its own **units**: the operations its designs perform that
 take time worth counting. Nothing in the core names a technology, so choose
@@ -132,9 +132,10 @@ for worked examples. Each handler step performs one unit, and each case of the
 workload is the path of units a request takes.
 
 Name the executable `model`. Like the example's `Main.lean`, it reads one
-line of JSON: with no argument the requirements, printing every design's
-verdict and paths; with `predict` also the prices and the target machine's
-facts, printing the proven designs ranked for the user's metric.
+line of JSON: with no argument the requirements, printing the core's
+`Spec.report`; with `predict` also the prices and the target machine's
+facts, printing the proven designs ranked for the user's metric. Its `main`
+is wrapped in `audited%`.
 
 A model assumes nothing about the machine or the data. Whatever a design
 depends on, such as the number of cores or of hot keys, it reads with `need`
@@ -168,16 +169,25 @@ say in `plan/contract.md` that it is not proven and how the suite checks it.
 
 What the core enforces:
 
-- A design is proven only through `proof% h`, where `h` proves its `Safe`;
-  the build fails if `h` rests on `sorry` or an axiom beyond Lean's own
-  three, and `warningAsError` in the lakefile fails it on any `sorry`.
+- A design is proven only through `proof% h`, where `h` proves
+  `spec.Safe (model d)`; the build fails if `h` rests on `sorry` or an axiom
+  beyond Lean's own three.
+- `audited%` fails the build if any declaration of the model is `unsafe`,
+  has its compiled code replaced (`implemented_by`, `extern`), or rests on
+  `sorry` or another axiom. So the model cannot use `unsafe` code at all.
 - The core searches each design breadth first, trying its `moves` and every
   fault in each state, within a budget it fixes. The verdict is the first
   that applies: refuted, with a shortest counterexample; vacuous, if no
-  explored state is `done`, so nothing ever completes; proven; unsettled,
-  with the states explored and whether the space closed. Only proven designs
+  explored state is `done`, so nothing ever completes; proven; unsettled.
+  Every verdict but refuted carries the states explored and whether the space
+  closed; proven also the theorem's name and statement. Only proven designs
   are ranked; an unsettled one is unfinished.
-- The report fails naming each agreed fault missing from the model's `faults`.
+- The report fails naming each agreed fault missing from the spec's
+  `faults`, and each fault that changes no explored state of any design.
+
+What it cannot enforce is that `Safe` says what the contract's invariants
+say, or that a fault's action does what its name says. That is why the report
+shows both, and why the user checks them below.
 
 Never weaken an invariant to get a proof through; report the design as
 unsettled. Model each design with what sets it apart: if two designs differ
@@ -189,20 +199,26 @@ hardware.
 Run the report with the requirements:
 
 ```sh
-PLANNER planner.requirements plan/suite/requirements.toml | lake -d plan/model exe model > plan/designs.json
+PLANNER planner.rank report plan/model plan/suite/requirements.toml > plan/designs.json
 ```
 
-Then explain `plan/designs.json` to the user in plain language: each
-invariant, each refuted design told as the story of its counterexample, and
-what was proven about the rest. Do not lead with Lean code; say where it is
-for anyone who wants to read it.
+Then go through `plan/designs.json` with the user. Show each invariant in
+plain words next to its Lean definition from the report's `invariant`, and
+each fault next to the action the report gives it, and get the user's
+agreement that the Lean says the same thing as the words. That agreement is
+what "proven" rests on: a theorem proves the Lean, not the contract. Then
+tell each refuted design as the story of its counterexample, and for each
+proven one name the theorem and its statement from the report, and how many
+states the search explored besides.
 
 ## 3. Price and rank
 
 **Choose the rules.** `${CLAUDE_PLUGIN_ROOT}/lean/Planner/Metric.lean` holds the
 rules that turn prices into predictions, each stating the assumption it rests
-on. In `predict`, use the ones whose assumptions fit this system and this
-metric, and say in its doc comment why they apply:
+on. They are definitions, not theorems: nothing proves a figure they give,
+which is an estimate as good as the assumptions and the prices. In
+`predict`, use the ones whose assumptions fit this system and this metric,
+and say in its doc comment why they apply:
 
 | The metric is about | Rule |
 |---|---|
@@ -218,8 +234,8 @@ cores, a lock on a hot row. Charge a resource with the time a unit keeps it
 busy, which is not always the time the unit takes: see "Elapsed and busy" in
 [units.md](units.md).
 
-A bound that is not the metric, such as how long a restart or a migration
-may take, is priced the same way: the number of things to do, times the
+A limit that is not the metric, such as how long a restart or a migration
+may take, is estimated the same way: the number of things to do, times the
 unit's price, over however many do it at once. If the system has behaviour none of the rules
 covers, tell the user what the prediction leaves out rather than stretching a
 rule to fit.
@@ -228,8 +244,10 @@ A percentile figure is an estimate, not a bound, at every percentile. It
 leaves out waiting, contention between requests and stalls of the machine.
 Call it an estimate when you report it, show the target beside it, and let
 the user judge the margin: how much room is enough is theirs to decide for
-this system. `predict` never decides on it whether a design meets the target;
-a rule that holds for any arrival pattern, such as `Resource.sustains`, may.
+this system. `predict` never decides on it whether a design meets the target.
+`Resource.sustains` may decide whether a rate is kept up with, since every
+arrival pattern needs a resource to have time to spare, but only under its
+own assumption, and it says nothing of how long requests wait.
 The build phase measures it; `docs/benchmark/` records how far earlier
 estimates were from their measurements.
 
@@ -262,8 +280,11 @@ price and rank it with the others. Nothing is ranked that was not modelled.
 **Rank for the target.** Name the machine to predict for and the prices to use:
 
 ```sh
-PLANNER planner.rank --machine production plan/suite/requirements.toml plan/machines.toml plan/prices/local.json lake -d plan/model exe model
+PLANNER planner.rank rank --machine production plan/model plan/suite/requirements.toml plan/machines.toml plan/prices/local.json
 ```
+
+Report and rank refuse to run if `plan/model/core` no longer matches the
+plugin's core.
 
 Read `absolute` in the answer before anything else:
 
