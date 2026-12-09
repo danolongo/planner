@@ -17,7 +17,9 @@ A second, harder example, with a user who had to be asked, is in
 and the skill and plan mode stay close. A third, a matching engine built
 after the plugin and the experiment were fixed, is in
 [matching-engine.md](matching-engine.md). There the skill's engine is the
-only one that meets what the user wanted.
+only one that meets what the user wanted. The skill arm was run once more
+after two reviews changed the plugin; that run is in
+[matching-engine-rerun.md](matching-engine-rerun.md).
 
 The rest of this document says how the comparison was made, what was
 measured, and how far the conclusion can be trusted. Its limits are real and

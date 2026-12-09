@@ -45,7 +45,7 @@ To try it from a checkout, start Claude Code with `claude --plugin-dir .`.
 | `planner/runner.py` | Runs a suite against a submitted backend. The seal is a checksum of the suite and what was agreed with it: it makes a change visible, it does not prevent one |
 | `planner/fixtures.py` | What every suite gets: its requirements and the built snapshot. Starting, loading and breaking the system is the suite's own |
 | `docs/examples/` | The backends planned and measured while developing the skill, and what they showed |
-| `docs/benchmark/` | Five backends, then a storage engine and a matching engine, built one-shot, with a plan, and with the skill, and how they compared |
+| `docs/benchmark/` | Five backends, then a storage engine and a matching engine, built one-shot, with a plan, and with the skill, and how they compared; and the matching engine again after the reviews |
 
 The repository holds the skill and the tools it calls, and no example code.
 The backends built with it, their designs, results and findings are written

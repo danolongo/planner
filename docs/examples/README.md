@@ -239,8 +239,9 @@ What changed again:
 
 Still open after both reviews: a model's `main` is not forced to use the
 check or the core's report; the suite's hidden files and the seal rest on
-the builder doing as it is told; and this version has not been run end to
-end.
+the builder doing as it is told. This version has since been run end to end
+once, on the matching engine:
+[matching-engine-rerun.md](../benchmark/matching-engine-rerun.md).
 
 Not changed: the length of the grill, which has still not been run with a
 person, and the pages above, which describe the plugin as it was when each
